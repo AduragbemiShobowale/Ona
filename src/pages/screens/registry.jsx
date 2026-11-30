@@ -6,7 +6,7 @@ import { Dispatch, LiveTrips, Disputes, RiderPay } from '../ops/OpsPages'
 import { OwnerHome, OwnerOrders, Stock, MyCustomers, OwnerPayments, OwnerFeedback } from '../owner/OwnerPages'
 import NewOrder from '../owner/NewOrder'
 import Bulk from '../owner/Bulk'
-import RiderApp from '../rider/RiderApp'
+import RiderApp, { RiderHome, RiderHistory } from '../rider/RiderApp'
 import { MyOrders, CustomerOrder, Addresses, AccountSettings } from '../customer/CustomerPages'
 import { supabase } from '../../lib/supabase'
 
@@ -47,7 +47,9 @@ export const SCREENS = {
     { path: '/feedback', label: 'Feedback & claims', icon: 'star', group: 'Business', component: OwnerFeedback },
   ],
   rider: [
-    { path: '/', label: 'My route', icon: 'route', end: true, group: 'Work', component: RiderApp },
+    { path: '/', label: 'Home', icon: 'overview', end: true, group: 'Work', component: RiderHome },
+    { path: '/route', label: 'My route', icon: 'route', group: 'Work', component: RiderApp },
+    { path: '/history', label: 'History', icon: 'history', group: 'Work', component: RiderHistory },
   ],
   customer: [
     { path: '/', label: 'My orders', icon: 'box', end: true, group: 'Deliveries', component: MyOrders },

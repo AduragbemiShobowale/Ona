@@ -179,8 +179,13 @@ export function Disputes() {
       q(supabase.from('issues').select('*, businesses(name), orders(ref)').order('created_at', { ascending: false }).limit(150)),
     ])
     const locked = (await Promise.all(onroad.map(async (o) => ({ ...o, t: await rpc('order_tracking', { p_order: o.id }) })))).filter((o) => o.t?.code_locked)
-    return { failed, locked, claims, issues }
+    const trips = await rpc('live_trips')
+    return { failed, locked, claims, issues, trips: trips || [] }
   })
+  const [delayFor, setDelayFor] = useState(null)
+  const [changeFor, setChangeFor] = useState(null)
+  const [newCode, setNewCode] = useState(null)
+  const tripOf = (i) => data?.trips.find((t) => t.id === i.route_id)
   const [resolve, setResolve] = useState(null)
   const [override, setOverride] = useState(null)
   const [claim, setClaim] = useState(null)
@@ -204,7 +209,8 @@ export function Disputes() {
       {tab === 'locked' && <Card pad={false}>{data.locked.length === 0 ? <Empty>No locked delivery codes.</Empty> : <div className="list">{data.locked.map((o) => (
         <div className="list-row" key={o.id} style={{ alignItems: 'center' }}><span className="ic bad"><Icon name="key" size={16} /></span>
           <div className="grow"><strong className="mono">{o.ref}</strong> · {o.businesses?.name}<div className="muted small">Call {o.customer_name || 'the customer'} on {o.drop_phone || 'their number'}, confirm their name and the items, then record the delivery.</div></div>
-          <button className="btn sm primary" onClick={() => setOverride(o)}>Record delivery</button></div>))}</div>}</Card>}
+          <div className="row"><button className="btn sm primary" onClick={() => setNewCode(o)}>Send a new code</button>
+            <button className="btn sm" onClick={() => setOverride(o)}>Record delivery</button></div></div>))}</div>}</Card>}
       {tab === 'claims' && <Card pad={false}>{data.claims.length === 0 ? <Empty>No claims.</Empty> : <div className="table-wrap"><table><thead><tr><th>Order</th><th>Business</th><th>Kind</th><th>Claimed</th><th>Statement</th><th>Status</th><th /></tr></thead>
         <tbody>{data.claims.map((c) => <tr key={c.id}><td className="mono" onClick={() => setOpen(c.order_id)} style={{ cursor: 'pointer' }}>{c.orders?.ref}</td><td>{c.businesses?.name}</td><td>{c.kind}</td><td className="mono">{naira(c.claimed_value)}</td><td className="small">{c.statement}</td>
           <td><Badge tone={c.status === 'open' ? 'warn' : c.status === 'rejected' ? 'muted' : 'good'}>{c.status}</Badge>{c.cause && <div className="muted small">{c.cause}</div>}</td>
@@ -213,7 +219,11 @@ export function Disputes() {
         <div className="list-row" key={i.id}><span className={`ic ${i.status === 'open' ? 'bad' : 'good'}`}><Icon name={i.status === 'open' ? 'alert' : 'check'} size={16} /></span>
           <div className="grow"><div className="row between"><strong>{issueLabel(i.kind)}{i.orders?.ref && <> · <span className="mono">{i.orders.ref}</span></>}</strong><span className="muted small">{dateTime(i.created_at)}</span></div>
             <div className="small">{i.businesses?.name}{i.businesses?.name && ' · '}{i.detail}</div>{i.resolution && <div className="muted small">Resolved: {i.resolution}</div>}</div>
-          {i.status === 'open' && <button className="btn sm" onClick={() => setFix(i)}>Resolve</button>}</div>))}</div>}</Card>}
+          {i.status === 'open' && <div className="row">
+            {tripOf(i) && ['rider_problem', 'delay'].includes(i.kind) && <button className="btn sm" onClick={() => setDelayFor({ i, t: tripOf(i) })}>Tell customers: delay</button>}
+            {tripOf(i) && i.kind === 'rider_problem' && (tripOf(i).orders || []).some((o) => o.status === 'out_for_delivery') && <button className="btn sm" onClick={() => setChangeFor(tripOf(i))}>Reassign rider</button>}
+            {tripOf(i) && i.kind === 'rider_problem' && <button className="btn sm" onClick={() => rpc('resolve_issue', { p_issue: i.id, p_resolution: 'Waiting for the same rider' }).then(reload)}>Wait for rider</button>}
+            <button className="btn sm primary" onClick={() => setFix(i)}>Resolve</button></div>}</div>))}</div>}</Card>}
 
       {resolve && <ReasonModal title={resolve.title} label="Note for the record" confirm="Settle" minLength={3} onClose={() => setResolve(null)}
         onSubmit={(n) => rpc(resolve.fn, { p_order: resolve.o.id, p_cause: resolve.cause, p_note: n }).then(reload)} />}
@@ -223,7 +233,27 @@ export function Disputes() {
       {claim && <ClaimDecision c={claim} onClose={() => setClaim(null)} onDone={reload} />}
       {fix && <ReasonModal title={`Resolve: ${issueLabel(fix.kind)}`} label="How it was resolved" confirm="Resolve" minLength={3} onClose={() => setFix(null)} onSubmit={(r) => rpc('resolve_issue', { p_issue: fix.id, p_resolution: r }).then(reload)} />}
       {open && <OrderPanel ops id={open} onClose={() => setOpen(null)} />}
+      {newCode && <ReasonModal title={`Send a new code for ${newCode.ref}`} label="How you confirmed it is the customer" confirm="Send new code" minLength={5} placeholder="Called Kemi on 0803…, confirmed her name and the items"
+        onClose={() => setNewCode(null)} onSubmit={(r) => rpc('reissue_delivery_code', { p_order: newCode.id, p_reason: r }).then(reload)}>
+        <p className="muted">The locked code is retired. The customer sees a new code in their app and the rider is told to ask for it.</p></ReasonModal>}
+      {delayFor && <RouteDelay trip={delayFor.t} onClose={() => setDelayFor(null)} onDone={reload} />}
+      {changeFor && <ChangeRider trip={changeFor} onClose={() => setChangeFor(null)} onDone={reload} />}
     </>
+  )
+}
+
+// Tell every customer and shop on a route that it is running late.
+function RouteDelay({ trip, onClose, onDone }) {
+  const [mins, setMins] = useState(15)
+  const [reason, setReason] = useState('Rider held up in traffic')
+  const [run, busy] = useAction()
+  return (
+    <Modal title={`Delay on ${trip.ref}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Back</button>
+      <button className="btn primary" disabled={busy || reason.trim().length < 3} onClick={() => run(() => rpc('notify_route_delay', { p_route: trip.id, p_minutes: Number(mins), p_reason: reason }), 'Customers and shops told').then((r) => { if (r !== undefined) { onDone(); onClose() } })}>Tell them</button></>}>
+      <p className="muted">Every customer and shop on {trip.ref} ({trip.rider}) gets a message with the new delay.</p>
+      <label className="field">Running late by<select value={mins} onChange={(e) => setMins(e.target.value)}>{[10, 15, 20, 30, 45, 60].map((m) => <option key={m} value={m}>{m} minutes</option>)}</select></label>
+      <label className="field">Reason<input value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+    </Modal>
   )
 }
 

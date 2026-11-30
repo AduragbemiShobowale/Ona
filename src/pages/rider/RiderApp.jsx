@@ -1,7 +1,9 @@
+import toast from 'react-hot-toast'
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { rpc } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
-import { useLoad, Card, PageHead, Loading, Empty, ReasonModal, useAction, PhotoInput } from '../../components/ui'
+import { useLoad, Card, PageHead, Loading, Empty, ReasonModal, useAction, PhotoInput, Kpi } from '../../components/ui'
 import { windowLabel, minutesSince, VEHICLE, dateTime, timeOnly, bags as bagsLabel } from '../../lib/format'
 import Icon from '../../components/icons'
 import MapView from '../../components/Map'
@@ -26,7 +28,7 @@ function useTripLocation(active) {
 }
 
 // The rider's whole app: no prices, no earnings, no pickup or delivery code on screen.
-export default function RiderApp() {
+export default function RiderApp({ asHome = false }) {
   const { account, refresh } = useAuth()
   const rider = account?.rider
   const { data, error, loading, reload } = useLoad(() => rpc('rider_route'))
@@ -45,6 +47,7 @@ export default function RiderApp() {
   const avail = rider?.availability
 
   if (data?.handover_out && route?.status !== 'active') return <HandoverOut h={data.handover_out} />
+  if (!route && !asHome) return <Card><Empty>No route right now. <Link to="/">Go to Home</Link> to switch on and wait for Operations.</Empty></Card>
   if (!route) return (
     <>
       <PageHead hero title={`Hello${account?.profile?.full_name ? ', ' + account.profile.full_name.split(' ')[0] : ''}`} sub={rider?.vehicle ? `${VEHICLE[rider.vehicle.type]} ${rider.vehicle.plate} · carries ${rider.vehicle.capacity_bags} bags` : 'No vehicle attached yet. Ask Operations.'} />
@@ -55,7 +58,6 @@ export default function RiderApp() {
           {avail !== 'paused' && avail !== 'on_trip' && <button className="btn lg sun" disabled={busy} onClick={() => run(() => rpc('set_my_availability', { p_available: avail !== 'available' })).then(refresh)}>{avail === 'available' ? 'Go off for today' : 'Start working'}</button>}
         </div>
       </Card>
-      <History />
     </>
   )
 
@@ -108,7 +110,13 @@ function StopCard({ s, route, onDone }) {
   const [msg, setMsg] = useState(null)
   const [fail, setFail] = useState(false)
   const [run, busy] = useAction()
-  const arrive = async () => { const pos = await here(); run(() => rpc('arrive_stop', { p_stop: s.id, p_lat: pos.lat ?? null, p_lng: pos.lng ?? null }), 'Checked in').then(onDone) }
+  const [far, setFar] = useState(null)
+  const [pos, setPos] = useState({})
+  const arrive = async () => {
+    const p = await here(); setPos(p)
+    try { await rpc('arrive_stop', { p_stop: s.id, p_lat: p.lat ?? null, p_lng: p.lng ?? null, p_reason: null }); toast.success('Checked in'); onDone() }
+    catch (e) { if (/^FAR:/.test(e.message)) setFar(e.message.replace(/^FAR:\s*/, '')); else toast.error(e.message) }
+  }
   const submit = async () => {
     setMsg(null)
     const fn = s.kind === 'pickup' ? rpc('confirm_pickup', { p_stop: s.id, p_code: code, p_bags: Number(bags), p_photo: photo })
@@ -148,6 +156,10 @@ function StopCard({ s, route, onDone }) {
           </div>
         )}
       </div>
+      {far && <ReasonModal title="Check in from here?" label="Why are you checking in now?" minLength={3} confirm="Check in" placeholder="GPS is poor inside the plaza; I am at the gate"
+        onClose={() => setFar(null)} onSubmit={(r) => rpc('arrive_stop', { p_stop: s.id, p_lat: pos.lat ?? null, p_lng: pos.lng ?? null, p_reason: r }).then(() => { toast.success('Checked in. Operations has been told why.'); onDone() })}>
+        <p className="muted">{far.charAt(0).toUpperCase() + far.slice(1)}</p>
+      </ReasonModal>}
       {fail && <ReasonModal title={s.kind === 'pickup' ? 'Pickup failed' : 'Could not deliver'} confirm="Record" danger
         options={s.kind === 'pickup' ? ['Shop closed', 'Parcel not ready', "Bags don't match label", 'Owner unreachable'] : ['Customer not home', 'Customer unreachable', 'Customer refused an item', 'Wrong address', 'Unsafe to deliver']}
         onClose={() => setFail(false)} onSubmit={(r) => (s.kind === 'pickup' ? rpc('fail_pickup', { p_stop: s.id, p_reason: r }) : rpc('fail_delivery', { p_order: s.order.id, p_reason: r })).then(onDone)}>
@@ -180,3 +192,35 @@ function History() {
   )
 }
 
+
+// Home: who you are, whether you're available, today's work and a way into the current route.
+export function RiderHome() {
+  const { data } = useLoad(() => rpc('rider_route'))
+  const hist = useLoad(() => rpc('rider_history'))
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' })
+  const done = (hist.data || []).filter((r) => r.finished_at && new Date(r.finished_at).toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' }) === today)
+  const route = data?.route
+  return (
+    <>
+      {route && (
+        <Card>
+          <div className="row between">
+            <div><b>{route.status === 'offered' ? `New route ${route.ref}` : `On route ${route.ref}`}</b>
+              <div className="muted small">{(data.stops || []).filter((x) => x.done_at).length} of {(data.stops || []).length} stops done{route.status === 'offered' ? ' · accept or decline it' : ''}</div></div>
+            <Link className="btn sun" to="/route"><Icon name="route" size={16} /> Open my route</Link>
+          </div>
+        </Card>
+      )}
+      {!route && <RiderApp asHome />}
+      <div className="kpis">
+        <Kpi icon="route" label="Routes today" value={done.length} />
+        <Kpi icon="check" label="Delivered today" value={done.reduce((a, r) => a + Number(r.delivered || 0), 0)} />
+      </div>
+      <p className="muted small">Pay is handled by Ọ̀nà Operations and does not show in this app.</p>
+    </>
+  )
+}
+
+export function RiderHistory() {
+  return <History />
+}

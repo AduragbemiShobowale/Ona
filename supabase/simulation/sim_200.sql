@@ -261,7 +261,7 @@ begin
       end if;
       perform respond_route(rt, true);
       for st in select s from jsonb_array_elements(rider_route()->'stops') s where s->>'kind' = 'pickup' order by s->'business'->>'name' loop
-        t0 := clock_timestamp(); perform arrive_stop((st->>'id')::uuid);
+        t0 := clock_timestamp(); perform arrive_stop((st->>'id')::uuid, (st->'business'->>'lat')::numeric, (st->'business'->>'lng')::numeric);
         tim := tim || jsonb_build_array(jsonb_build_array('arrive_stop', extract(epoch from clock_timestamp() - t0) * 1000));
         perform set_config('role', 'none', true);
         if random() < p_fail_pickup then

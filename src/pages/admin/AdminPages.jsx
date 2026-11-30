@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase, rpc } from '../../lib/supabase'
 import { useLoad, q, Card, Kpi, PageHead, Loading, Empty, StatusBadge, BarChart, Seg, Modal, ReasonModal, useAction, Badge, FileLink } from '../../components/ui'
-import { naira, windowLabel, pct, minutesSince, VEHICLE, dateTime, STATUS, duration } from '../../lib/format'
+import { naira, windowLabel, pct, minutesSince, VEHICLE, dateTime, STATUS, duration, ZONES } from '../../lib/format'
 import Icon from '../../components/icons'
 
 const ISSUE = { complaint: 'Complaint', failed_pickup: 'Failed pickup', failed_delivery: 'Failed delivery', code_locked: 'Code locked', delay: 'Late', rider_problem: 'Rider problem', rider_change: 'Rider changed', override: 'Code override', claim: 'Claim' }
@@ -191,6 +191,7 @@ export function FeesSettings() {
             </label>))}</div>
         </Card>
         <div className="stack-lg">
+          <ZoneDistances overrides={data.zone_km || {}} onSave={(v) => save('zone_km', v)} busy={busy} />
           <Card title="Delivery windows">
             <div className="stack small">
               <span><b>Mon–Sat:</b> {(data.slots?.mon_sat || []).join(' · ')}</span>
@@ -208,5 +209,32 @@ export function FeesSettings() {
         </div>
       </div>
     </>
+  )
+}
+
+// Distances between zones: Ọ̀nà's estimate (zone centres × road factor), which the super admin can override per pair.
+function ZoneDistances({ overrides, onSave, busy }) {
+  const [a, setA] = useState('Lekki')
+  const [b, setB] = useState('Yaba')
+  const [km, setKm] = useState('')
+  const est = useLoad(() => rpc('zone_km', { p_from: a, p_to: b }), [a, b, JSON.stringify(overrides)])
+  const key = overrides[`${a}|${b}`] != null ? `${a}|${b}` : overrides[`${b}|${a}`] != null ? `${b}|${a}` : null
+  const set = (v) => { const next = { ...overrides }; delete next[`${a}|${b}`]; delete next[`${b}|${a}`]; if (v != null) next[`${a}|${b}`] = v; onSave(next) }
+  return (
+    <Card title="Distances between zones">
+      <div className="stack">
+        <p className="muted small">Owners never type a distance: Ọ̀nà prices each order from the shop to the delivery zone. Set a figure here when the estimate is wrong for a pair of zones.</p>
+        <div className="grid-2">
+          <label className="field">From<select value={a} onChange={(e) => setA(e.target.value)}>{ZONES.map((z) => <option key={z}>{z}</option>)}</select></label>
+          <label className="field">To<select value={b} onChange={(e) => setB(e.target.value)}>{ZONES.map((z) => <option key={z}>{z}</option>)}</select></label>
+        </div>
+        <div className="row"><b>{est.data != null ? `${Number(est.data)} km` : '…'}</b><span className="muted small">{key ? 'set by you' : 'Ọ̀nà estimate'}</span></div>
+        <div className="row">
+          <input type="number" min="1" step="0.5" value={km} onChange={(e) => setKm(e.target.value)} placeholder="km" style={{ maxWidth: 120 }} />
+          <button className="btn sm primary" disabled={busy || !(Number(km) > 0)} onClick={() => { set(Number(km)); setKm('') }}>Set distance</button>
+          {key && <button className="btn sm" disabled={busy} onClick={() => set(null)}>Use Ọ̀nà estimate</button>}
+        </div>
+      </div>
+    </Card>
   )
 }
