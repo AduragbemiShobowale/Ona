@@ -168,7 +168,6 @@ export default function Layout() {
           <span className="today">{today}</span>
           <Bell />
         </header>
-        <div className="demo-bar">Demonstration site · all shops, riders and orders are sample data · no real deliveries</div>
         <main className="page" ref={pageRef}>
           <PageErrorBoundary path={loc.pathname}><Outlet /></PageErrorBoundary>
         </main>

@@ -360,9 +360,7 @@ td.mono, td .mono { white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .journey .rider { animation: none; } }
 .gate-who { display: grid; gap: 8px; font-size: 13px; color: #c9cdf2; border-top: 1px dashed rgba(255,255,255,.2); padding-top: 16px; }
 .gate-who b { color: #fff; }
-.gate-demo { font-size: 12.5px; color: #fff; background: rgba(245, 183, 0, .16); border: 1px dashed rgba(245, 183, 0, .55); border-radius: 10px; padding: 8px 12px; }
 .gate-who-phone { display: none; margin-top: 18px; }
-.demo-bar { font-size: 12px; text-align: center; padding: 5px 12px; background: var(--sun-soft); color: var(--ink-2); border-bottom: 1px solid var(--line); }
 /* long e-mails and references wrap instead of running out of their card */
 .dl dd { min-width: 0; overflow-wrap: anywhere; }
 .gate .waybill { color: var(--ink); }
