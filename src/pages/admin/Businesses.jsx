@@ -17,6 +17,7 @@ export default function Businesses() {
   const [f, setF] = useState(BLANK)
   const [shown, setShown] = useState(null)
   const [toggle, setToggle] = useState(null)
+  const [remove, setRemove] = useState(null)
   const [run, busy] = useAction()
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
 
@@ -48,6 +49,7 @@ export default function Businesses() {
                   <td><div className="row nowrap">
                     {b.owner && <button className="btn sm" disabled={busy} onClick={() => reset(b.owner)}>Reset owner password</button>}
                     <button className="btn sm" onClick={() => setToggle(b)}>{b.active ? 'Deactivate' : 'Reactivate'}</button>
+                    {!b.active && <button className="btn sm danger" onClick={() => setRemove(b)}>Delete</button>}
                   </div></td>
                 </tr>
               ))}</tbody>
@@ -72,6 +74,13 @@ export default function Businesses() {
         </Card>
       </div>
       {shown && <TempPassword {...shown} onClose={() => setShown(null)} />}
+      {remove && (
+        <ReasonModal title={`Delete ${remove.name} for good?`} minLength={5} danger confirm="Delete for good" onClose={() => setRemove(null)}
+          onSubmit={async (reason) => { await rpc('delete_business', { p_id: remove.id, p_reason: reason }); list.reload() }}>
+          <p>This removes the business, its products and stock, and its owner's login. It cannot be undone.</p>
+          <p className="muted small">A business with orders cannot be deleted: it stays deactivated so its records are kept.</p>
+        </ReasonModal>
+      )}
       {toggle && (
         <ReasonModal title={`${toggle.active ? 'Deactivate' : 'Reactivate'} ${toggle.name}?`} minLength={5} danger={toggle.active}
           confirm={toggle.active ? 'Deactivate' : 'Reactivate'} onClose={() => setToggle(null)}

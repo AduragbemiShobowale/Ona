@@ -46,7 +46,6 @@ export function AuthFrame({ children, label = 'Sign in', no }) {
         <div className="gate-word">ọ̀nà</div>
         <p className="gate-tag">Lagos businesses pack. We pick up and bring it to the door, with a code at every handover.</p>
         <Journey />
-        <div className="gate-demo">Demonstration site: every shop, rider and order you see is sample data. No real deliveries are made.</div>
         <div className="gate-who">
           <div><b>Shopping from a business?</b> Create your own account with the e-mail you give the shop.</div>
           <div><b>Business owners, riders and Ọ̀nà staff:</b> your account is created for you. Sign in with what you were given.</div>

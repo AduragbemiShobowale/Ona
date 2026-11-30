@@ -385,5 +385,27 @@ begin
   if (quote_delivery('Ikeja', 'bike')->>'km')::numeric <> (select distance_km from orders where ref = oref) then raise exception 'FAIL: quote differs from the charged distance'; end if;
   reset role;
 
+  -- ---------- 0014: delete a deactivated, unused business; a used one is kept
+  declare spare uuid; spare_owner uuid := gen_random_uuid();
+  begin
+    insert into businesses (name, zone) values ('Flow Spare Shop', 'Yaba') returning id into spare;
+    insert into auth.users (id, email, raw_app_meta_data, email_confirmed_at) values (spare_owner, 'f-spare@ona.test', jsonb_build_object('ona_role','owner','business_id',spare), now());
+    perform set_config('request.jwt.claims', json_build_object('sub', op, 'role','authenticated')::text, true);
+    set local role authenticated;
+    ok := false; begin perform delete_business(spare, 'Operations trying'); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: Operations deleted a business'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', sa, 'role','authenticated')::text, true);
+    ok := false; begin perform delete_business(spare, 'Still active'); exception when others then ok := sqlerrm like 'Deactivate%'; end;
+    if not ok then raise exception 'FAIL: deleted an active business'; end if;
+    perform set_business_active(spare, false, 'Opened by mistake');
+    perform delete_business(spare, 'Opened by mistake');
+    perform set_business_active(ba, false, 'Testing the keep rule');
+    ok := false; begin perform delete_business(ba, 'Should be refused'); exception when others then ok := sqlerrm like '%kept for the records%'; end;
+    if not ok then raise exception 'FAIL: a business with orders was deleted'; end if;
+    perform set_business_active(ba, true, 'Back after the test');
+    reset role;
+    if exists (select 1 from businesses where id = spare) or exists (select 1 from auth.users where id = spare_owner) then raise exception 'FAIL: unused business or its owner not removed'; end if;
+  end;
+
   raise exception 'ALL FLOW TESTS PASSED';
 end $$;
