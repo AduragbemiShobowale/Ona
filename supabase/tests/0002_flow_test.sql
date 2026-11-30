@@ -45,7 +45,8 @@ begin
   if (select status from orders where id = ord) <> 'awaiting_address' then raise exception 'FAIL: order without address should await address'; end if;
   if (select reserved from products where id = p1) <> 2 then raise exception 'FAIL: stock not reserved'; end if;
   if (select vehicle_type from orders where id = ord) <> 'car' then raise exception 'FAIL: medium item should suggest a car'; end if;
-  if (select fee from order_charges where order_id = ord) <> 3000 then raise exception 'FAIL: fee should be car band 1 (3000), got %', (select fee from order_charges where order_id = ord); end if;
+  -- Flow Shop A (Lekki pin) to Ikoyi is about 6 km by road (0012 zone table): car, 5–15 km band
+  if (select fee from order_charges where order_id = ord) <> 4500 then raise exception 'FAIL: fee should be car band 2 (4500), got %', (select fee from order_charges where order_id = ord); end if;
   -- direct status change is refused
   ok := false; begin update orders set status = 'delivered' where id = ord; exception when others then ok := true; end;
   get diagnostics n = row_count;
@@ -340,6 +341,20 @@ begin
     update auth.users set raw_user_meta_data = '{"ona_role":"super_admin"}' where id = cu2;
     if (select role from profiles where id = cu2) <> 'customer' then raise exception 'FAIL: user metadata promoted a customer'; end if;
   end;
+
+  -- ---------- distance comes from Ọ̀nà's zone table, not from the business (0012)
+  perform set_config('request.jwt.claims', json_build_object('sub', oa, 'role','authenticated')::text, true);
+  set local role authenticated;
+  oref := send_order('f-zone@ona.test', null, jsonb_build_array(jsonb_build_object('product_id', p1, 'qty', 1)), w2, 'Ikeja',
+                     '{"address":"1 Allen Avenue, Ikeja"}'::jsonb, null, null, 1, null);   -- the business claims 1 km
+  reset role;
+  if (select distance_km from orders where ref = oref) < 15 then raise exception 'FAIL: business-typed distance was used (% km)', (select distance_km from orders where ref = oref); end if;
+  if (select fee from order_charges c join orders o on o.id = c.order_id where o.ref = oref) <> fee_for('bike', (select distance_km from orders where ref = oref)) then
+    raise exception 'FAIL: fee does not match the zone distance'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', oa, 'role','authenticated')::text, true);
+  set local role authenticated;
+  if (quote_delivery('Ikeja', 'bike')->>'km')::numeric <> (select distance_km from orders where ref = oref) then raise exception 'FAIL: quote differs from the charged distance'; end if;
+  reset role;
 
   raise exception 'ALL FLOW TESTS PASSED';
 end $$;
