@@ -216,7 +216,7 @@ begin
       perform set_config('request.jwt.claims', json_build_object('sub', rid, 'role','authenticated')::text, true);
       perform respond_route(rt, true);
       for st in select s from jsonb_array_elements(rider_route()->'stops') s where s->>'kind' = 'pickup' loop
-        perform arrive_stop((st->>'id')::uuid);
+        perform arrive_stop((st->>'id')::uuid, (st->'business'->>'lat')::numeric, (st->'business'->>'lng')::numeric);
         perform set_config('role', 'none', true);
         update route_stops set arrived_at = now() - make_interval(secs => (case when random() < 0.15 then 12 + random() * 14 else 2 + random() * 8 end) * 60)
         where id = (st->>'id')::uuid;   -- MODELLED: minutes waited at the shop
@@ -390,7 +390,7 @@ begin
     perform ping_location(plat - 0.012, plng + 0.009);
     continue when i in (22, 24);   -- riding to the shop (Emeka's pickup is left for you to do)
     for st in select s from jsonb_array_elements(rider_route()->'stops') s where s->>'kind' = 'pickup' loop
-      perform arrive_stop((st->>'id')::uuid);
+      perform arrive_stop((st->>'id')::uuid, (st->'business'->>'lat')::numeric, (st->'business'->>'lng')::numeric);
       exit when i = 25;            -- waiting at the shop
       perform set_config('role', 'none', true);
       perform set_config('request.jwt.claims', json_build_object('sub', own[array_position(biz, (select business_id from route_stops where id = (st->>'id')::uuid))], 'role','authenticated')::text, true),

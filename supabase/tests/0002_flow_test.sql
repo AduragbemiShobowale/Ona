@@ -202,6 +202,29 @@ begin
   if not (j->>'ok')::boolean then raise exception 'FAIL: delivery refused: %', j; end if;
   reset role;
 
+  -- ---------- 0013: Operations sends a new code instead (tried, then undone so the override path below still runs)
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', rd2, 'role','authenticated')::text, true);
+    set local role authenticated;
+    ok := false; begin perform reissue_delivery_code(ord, 'Rider trying to help'); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: rider sent a new code'; end if;
+    ok := false; begin perform notify_route_delay((select route_id from orders where id = ord), 15, 'traffic'); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: rider sent a route delay'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', op, 'role','authenticated')::text, true);
+    perform reissue_delivery_code(ord, 'Called Kemi, confirmed her name and the items');
+    if notify_route_delay((select route_id from orders where id = ord), 15, 'traffic on Ozumba Mbadiwe') < 1 then raise exception 'FAIL: route delay told nobody'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', cu, 'role','authenticated')::text, true);
+    j := order_tracking(ord);
+    if (j->>'code_locked')::boolean or j->>'delivery_code' is null or j->>'delivery_code' = code then raise exception 'FAIL: customer did not get a fresh code: %', j; end if;
+    code := j->>'delivery_code';
+    perform set_config('request.jwt.claims', json_build_object('sub', rd2, 'role','authenticated')::text, true);
+    j := deliver_order(ord, code, 'rd2/door.jpg');
+    if not (j->>'ok')::boolean then raise exception 'FAIL: new code refused: %', j; end if;
+    raise exception 'UNDO_REISSUE_TEST';
+  exception when others then if sqlerrm <> 'UNDO_REISSUE_TEST' then raise; end if;
+  end;
+  reset role;
+
   -- ---------- Operations overrides the locked code after phoning the customer
   perform set_config('request.jwt.claims', json_build_object('sub', op, 'role','authenticated')::text, true);
   set local role authenticated;
@@ -266,7 +289,13 @@ begin
   set local role authenticated;
   perform respond_route(rt, true);
   pstop := (select (x->>'id')::uuid from jsonb_array_elements(rider_route()->'stops') x where x->>'kind' = 'pickup' limit 1);
-  perform arrive_stop(pstop);
+  ok := false; begin perform arrive_stop(pstop); exception when others then ok := sqlerrm like 'FAR:%'; end;
+  if not ok then raise exception 'FAIL: check-in with no location was not asked for a reason'; end if;
+  perform arrive_stop(pstop, null, null, 'Phone GPS off inside the market');
+  reset role;
+  if not exists (select 1 from issues where kind = 'rider_problem' and detail like '%could not check your location: Phone GPS off%') then
+    raise exception 'FAIL: reasoned check-in did not reach Operations'; end if;
+  set local role authenticated;
   reset role;
   select code_value(id) into code from codes where stop_id = pstop;
   perform set_config('request.jwt.claims', json_build_object('sub', rd, 'role','authenticated')::text, true);
