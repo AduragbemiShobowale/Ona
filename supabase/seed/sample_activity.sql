@@ -12,6 +12,7 @@
 --     Kemi (customer), so signing in as them shows live work.
 --
 -- Run once, as the database owner. Remove everything again with remove_sample_activity.sql.
+-- Only sample records are back-dated; real accounts and the audit log keep their true times.
 do $seed$
 declare
   T0 constant timestamptz := now();             -- transaction time: everything this run creates is stamped from here
@@ -135,12 +136,12 @@ begin
 
   -- MODELLED: the new shops, staff and riders joined about a month ago
   update businesses set created_at = created_at - interval '32 days' where id = any(biz[1:6]);
-  update profiles set created_at = created_at - interval '32 days' where created_at >= THR and role <> 'customer';
-  update profiles set created_at = created_at - make_interval(days => 3 + floor(random() * 25)::int) where created_at >= THR and role = 'customer';
-  update riders set created_at = created_at - interval '32 days' where created_at >= THR;
-  update vehicles set created_at = created_at - interval '32 days' where created_at >= THR;
-  update products set created_at = created_at - interval '32 days' where created_at >= THR;
-  update stock_movements set at = at - interval '32 days' where at >= THR;
+  update profiles set created_at = created_at - interval '32 days' where created_at >= THR and role <> 'customer' and email like '%@sample.ona.invalid';
+  update profiles set created_at = created_at - make_interval(days => 3 + floor(random() * 25)::int) where created_at >= THR and role = 'customer' and email like '%@sample.ona.invalid';
+  update riders set created_at = created_at - interval '32 days' where created_at >= THR and profile_id = any(rds);
+  update vehicles set created_at = created_at - interval '32 days' where created_at >= THR and plate like 'LSR %';
+  update products set created_at = created_at - interval '32 days' where created_at >= THR and business_id = any(biz[1:6]);
+  update stock_movements set at = at - interval '32 days' where at >= THR and business_id = any(biz);
 
   -- ------------------------------------------------ fourteen days of finished deliveries
   for day in reverse 14..1 loop
@@ -288,11 +289,11 @@ begin
              from information_schema.columns c
              where c.table_schema = 'public' and c.data_type = 'timestamp with time zone'
                and c.table_name in ('orders','order_events','dispatch_requests','payments','routes','route_stops','codes','issues','claims',
-                                    'order_feedback','notifications','business_adjustments','business_customers','audit_log','rider_locations','rider_payouts','customer_addresses')
+                                    'order_feedback','notifications','business_adjustments','business_customers','rider_locations','rider_payouts')
              group by 1 loop
       execute format('update %I set %s where %s', r.t, r.s, r.w) using iv, THR;
     end loop;
-    update stock_movements set at = at - iv where at >= THR;
+    update stock_movements set at = at - iv where at >= THR and business_id = any(biz);
   end loop;
 
   -- Operations closed the traffic notices on orders that were delivered
