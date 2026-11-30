@@ -93,6 +93,9 @@ export const timeOnly = (d) => (d ? t(d) : '—')
 
 export const minutesSince = (d) => (d ? Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 60000)) : 0)
 export const VEHICLE = { bike: 'Bike', car: 'Car', van: 'Van', truck: 'Truck' }
+export const bags = (n) => `${n ?? '—'} bag${Number(n) === 1 ? '' : 's'}`
+// minutes as "25 min", "3 h 10 min" or "18 days"
+export const duration = (m) => (m == null ? '—' : m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${Math.floor(m / 1440)} day${m >= 2880 ? 's' : ''}`)
 export const pct = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '—')
 // date input value N days from today (Lagos)
 export const isoDay = (plus = 0) => { const d = new Date(Date.now() + plus * 86400000); return d.toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' }) }

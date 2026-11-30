@@ -93,7 +93,7 @@ export default function Fleet({ readOnly }) {
               <thead><tr><th>Type</th><th>Plate</th><th>Carries</th><th>Rider</th><th>Status</th>{!readOnly && <th />}</tr></thead>
               <tbody>{vehicles.map((x) => (
                 <tr key={x.id}>
-                  <td>{VT[x.type]}</td><td className="mono">{x.plate}</td><td>{x.capacity_bags} bags</td>
+                  <td>{VT[x.type]}</td><td className="mono">{x.plate}</td><td>{x.capacity_bags} bag{x.capacity_bags === 1 ? '' : 's'}</td>
                   <td>{riders.find((rr) => rr.vehicle_id === x.id)?.full_name || '—'}</td>
                   <td><Badge tone={VSTATUS[x.status][1]}>{VSTATUS[x.status][0]}</Badge></td>
                   {!readOnly && <td><div className="row nowrap">

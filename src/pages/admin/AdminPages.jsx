@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase, rpc } from '../../lib/supabase'
 import { useLoad, q, Card, Kpi, PageHead, Loading, Empty, StatusBadge, BarChart, Seg, Modal, ReasonModal, useAction, Badge, FileLink } from '../../components/ui'
-import { naira, windowLabel, pct, minutesSince, VEHICLE, dateTime, STATUS } from '../../lib/format'
+import { naira, windowLabel, pct, minutesSince, VEHICLE, dateTime, STATUS, duration } from '../../lib/format'
 import Icon from '../../components/icons'
 
 const ISSUE = { complaint: 'Complaint', failed_pickup: 'Failed pickup', failed_delivery: 'Failed delivery', code_locked: 'Code locked', delay: 'Late', rider_problem: 'Rider problem', rider_change: 'Rider changed', override: 'Code override', claim: 'Claim' }
@@ -28,7 +28,7 @@ export function AdminOverview() {
       </PageHead>
       <div className="kpis">
         <Kpi icon="money" label="Revenue today" value={naira(ov.revenue_today)} note={`${naira(ov.revenue_7d)} this week · ${naira(ov.revenue_30d)} in 30 days`} tone="sun" />
-        <Kpi icon="receipt" label="Receipts to confirm" value={ov.receipts_waiting} note={ov.receipts_waiting ? `Oldest waiting ${late} min (target 15)` : 'All caught up'} to="/payments" tone={late >= 15 ? 'alert' : ''} />
+        <Kpi icon="receipt" label="Receipts to confirm" value={ov.receipts_waiting} note={ov.receipts_waiting ? `Oldest waiting ${duration(late)} (target 15 min)` : 'All caught up'} to="/payments" tone={late >= 15 ? 'alert' : ''} />
         <Kpi icon="check" label="On time (30 days)" value={pct(ov.on_time_30d, ov.delivered_30d)} note={`${ov.delivered_30d} delivered · ${ov.late_traffic_30d} late from traffic`} tone="good" />
         <Kpi icon="alert" label="Open issues" value={ov.open_issues} note={`${ov.failed_30d} failed pickups or deliveries in 30 days`} tone={ov.open_issues ? 'alert' : ''} />
         <Kpi icon="store" label="Active businesses" value={c.businesses} note={`${c.customers} customers signed up`} to="/businesses" />

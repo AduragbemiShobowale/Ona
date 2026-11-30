@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { rpc } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { useLoad, Card, PageHead, Loading, Empty, ReasonModal, useAction, PhotoInput } from '../../components/ui'
-import { windowLabel, minutesSince, VEHICLE, dateTime, timeOnly } from '../../lib/format'
+import { windowLabel, minutesSince, VEHICLE, dateTime, timeOnly, bags as bagsLabel } from '../../lib/format'
 import Icon from '../../components/icons'
 import MapView from '../../components/Map'
 
@@ -91,7 +91,7 @@ function StopList({ stops, current }) {
       <div className="list-row" key={s.id} style={{ background: s.id === current ? 'var(--sun-soft)' : undefined }}>
         <span className={`ic ${s.done_at ? (s.failed_reason ? 'bad' : 'good') : ''}`}><Icon name={s.done_at ? (s.failed_reason ? 'x' : 'check') : s.kind === 'pickup' ? 'store' : s.kind === 'handover' ? 'swap' : 'pin'} size={16} /></span>
         <div className="grow">
-          {s.kind === 'pickup' && <><strong>Pick up · {s.business?.name}</strong><div className="muted small">{s.business?.address} · {s.business?.bags ?? '—'} bags</div></>}
+          {s.kind === 'pickup' && <><strong>Pick up · {s.business?.name}</strong><div className="muted small">{s.business?.address} · {bagsLabel(s.business?.bags)}</div></>}
           {s.kind === 'drop' && <><strong>Deliver · {s.order?.customer || 'Customer'}</strong><div className="muted small">{s.order?.ref} · {s.order?.zone} · by {timeOnly(s.order?.window_end)}</div></>}
           {s.kind === 'handover' && <><strong>Collect bags from {s.handover?.from}</strong><div className="muted small">Handover</div></>}
           {s.failed_reason && <div className="small" style={{ color: 'var(--bad)' }}>{s.failed_reason}</div>}

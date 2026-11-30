@@ -9,6 +9,21 @@ import PasswordInput from '../../components/PasswordInput'
 import { markActive, takeSignOutReason } from '../../components/IdleSignOut'
 import { loginAddress } from '../../lib/login'
 
+// Password rule shared by sign-up and set-password: 8+ characters, a letter and a number, not a common password.
+const COMMON = ['password', 'password1', '12345678', '123456789', 'qwerty123', 'iloveyou', 'abcd1234', 'password123', '11111111', 'passw0rd']
+export const passwordProblem = (p) =>
+  p.length < 8 ? 'Use at least 8 characters for the password.'
+    : !/[a-z]/i.test(p) || !/\d/.test(p) ? 'Use at least one letter and one number in the password.'
+      : COMMON.includes(p.toLowerCase()) ? 'That password is too easy to guess. Choose another.' : null
+
+// Supabase's own messages, in the words a customer understands.
+const friendly = (msg = '') =>
+  /rate limit/i.test(msg) ? 'We are sending a lot of sign-up e-mails right now. Please try again in a few minutes.'
+    : /email address .* is invalid|invalid email/i.test(msg) ? 'That e-mail address does not look right. Check it and try again.'
+      : /registered|exists/i.test(msg) ? 'That e-mail already has an account. Sign in or reset your password.'
+        : /weak|pwned|leaked/i.test(msg) ? 'That password is too easy to guess. Choose another.'
+          : msg
+
 // The journey every delivery takes, drawn on the sign-in screen.
 function Journey() {
   return (
@@ -31,6 +46,7 @@ export function AuthFrame({ children, label = 'Sign in', no }) {
         <div className="gate-word">ọ̀nà</div>
         <p className="gate-tag">Lagos businesses pack. We pick up and bring it to the door, with a code at every handover.</p>
         <Journey />
+        <div className="gate-demo">Demonstration site: every shop, rider and order you see is sample data. No real deliveries are made.</div>
         <div className="gate-who">
           <div><b>Shopping from a business?</b> Create your own account with the e-mail you give the shop.</div>
           <div><b>Business owners, riders and Ọ̀nà staff:</b> your account is created for you. Sign in with what you were given.</div>
@@ -40,6 +56,10 @@ export function AuthFrame({ children, label = 'Sign in', no }) {
         <div className="waybill">
           <div className="waybill-head"><span>Ọ̀nà · <b>{label}</b></span><span>{no || 'Nº ' + new Date().toISOString().slice(2, 10).replace(/-/g, '')}</span></div>
           <div className="waybill-body">{children}</div>
+        </div>
+        <div className="gate-who gate-who-phone">
+          <div><b>Shopping from a business?</b> Create your own account with the e-mail you give the shop.</div>
+          <div><b>Business owners, riders and Ọ̀nà staff:</b> your account is created for you. Sign in with what you were given.</div>
         </div>
       </section>
     </div>
@@ -57,7 +77,7 @@ export function Login() {
     setBusy(true); setErr(null)
     const { error } = await supabase.auth.signInWithPassword({ email: loginAddress(who), password })
     setBusy(false)
-    if (error) return setErr(error.message === 'Invalid login credentials' ? 'That e-mail, phone number or password is wrong.' : error.message)
+    if (error) return setErr(error.message === 'Invalid login credentials' ? 'That e-mail, phone number or password is wrong.' : friendly(error.message))
     markActive()
     rpc('touch_login').catch(() => {})
   }
@@ -90,14 +110,14 @@ export function Register() {
     e.preventDefault()
     if (f.full_name.trim().length < 2) return setErr('Enter your name.')
     if (f.phone.replace(/\D/g, '').length < 10) return setErr('Enter a phone number the rider can call.')
-    if (f.password.length < 8) return setErr('Use at least 8 characters for the password.')
+    if (passwordProblem(f.password)) return setErr(passwordProblem(f.password))
     setBusy(true); setErr(null)
     const { data, error } = await supabase.auth.signUp({
       email: f.email.trim().toLowerCase(), password: f.password,
       options: { data: { full_name: f.full_name.trim(), phone: f.phone.trim() }, emailRedirectTo: window.location.origin },
     })
     setBusy(false)
-    if (error) return setErr(/registered|exists/i.test(error.message) ? 'That e-mail already has an account. Sign in or reset your password.' : error.message)
+    if (error) return setErr(friendly(error.message))
     if (!data.session) setSent(true)
   }
   if (sent) {
@@ -105,6 +125,7 @@ export function Register() {
       <AuthFrame label="Check your e-mail">
         <h1>One more step</h1>
         <p>We sent a link to <strong>{f.email}</strong>. Open it, then sign in. Any orders a business has already sent to this e-mail will be waiting for you.</p>
+        <p className="muted small">No e-mail after a few minutes? Check your spam or promotions folder. If you signed up before, you already have an account: <Link to="/login">sign in</Link> or <Link to="/forgot">reset your password</Link>.</p>
         <Link className="btn primary block" to="/login">Go to sign in</Link>
       </AuthFrame>
     )
@@ -116,7 +137,7 @@ export function Register() {
         <label className="field">Your name<input autoComplete="name" value={f.full_name} onChange={set('full_name')} required /></label>
         <label className="field">E-mail<input type="email" autoComplete="email" value={f.email} onChange={set('email')} required /></label>
         <label className="field">Phone number <span className="hint">So the rider can call you at the door</span><input type="tel" autoComplete="tel" placeholder="0803 555 0142" value={f.phone} onChange={set('phone')} required /></label>
-        <label className="field">Password <span className="hint">At least 8 characters</span><PasswordInput autoComplete="new-password" value={f.password} onChange={set('password')} required /></label>
+        <label className="field">Password <span className="hint">At least 8 characters, with a letter and a number</span><PasswordInput autoComplete="new-password" value={f.password} onChange={set('password')} required /></label>
         {err && <div className="notice bad">{err}</div>}
         <button className="btn sun lg block" disabled={busy}>{busy ? 'Creating your account…' : 'Create my account'}</button>
       </form>
@@ -163,7 +184,7 @@ export function SetPassword({ forced }) {
   const nav = useNavigate()
   const submit = async (e) => {
     e.preventDefault()
-    if (p1.length < 8) return toast.error('Use at least 8 characters.')
+    if (passwordProblem(p1)) return toast.error(passwordProblem(p1))
     if (p1 !== p2) return toast.error('The passwords do not match.')
     setBusy(true)
     const { error } = await supabase.auth.updateUser({ password: p1 })
