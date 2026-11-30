@@ -122,6 +122,7 @@ function ClaimModal({ order, goods, onClose, onDone }) {
       <div className="notice info">Ọ̀nà refunds the goods value when the rider caused the loss or damage, up to ₦100,000 per order. Claims must be made within 48 hours of delivery, or 24 hours for missing items. Operations decides from the pickup and door photos.</div>
       <label className="field">What happened<select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="damage">Damaged</option><option value="missing">Item missing</option><option value="loss">Parcel lost</option></select></label>
       <label className="field">Goods value claimed (₦)<input type="number" min="1" value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} /></label>
+      {Number(f.value) > 100000 && <div className="notice warn">Claims are capped at ₦100,000 per order, so ₦100,000 will be recorded. Ọ̀nà does not refund anything above that amount.</div>}
       <label className="field">Describe it<textarea value={f.statement} onChange={(e) => setF({ ...f, statement: e.target.value })} placeholder="What was wrong, and when the customer told you" /></label>
     </Modal>
   )

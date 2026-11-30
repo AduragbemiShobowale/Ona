@@ -52,7 +52,7 @@ export function MyOrders() {
 export function CustomerOrder() {
   const { id } = useParams()
   const { data, error, reload } = useLoad(async () => ({
-    o: await q(supabase.from('orders').select('*, businesses(name, phone), order_items(name, qty, unit_price)').eq('id', id).single()),
+    o: await q(supabase.from('orders').select('*, businesses(name, phone), order_items(name, qty, unit_price)').eq('id', id).maybeSingle()),
     t: await rpc('order_tracking', { p_order: id }),
     events: await q(supabase.from('order_events').select('*').eq('order_id', id).order('at')),
   }), [id])
@@ -62,6 +62,7 @@ export function CustomerOrder() {
   useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t) }, [reload])
   if (!data) return <Loading error={error} />
   const { o, t } = data
+  if (!o) return <Empty>Order not found. It may belong to another account. <Link to="/">Back to my orders</Link></Empty>
   const stepIdx = STEPS.findIndex(([, ks]) => ks.includes(o.status))
   const goods = o.order_items.reduce((s, i) => s + i.qty * i.unit_price, 0)
   return (

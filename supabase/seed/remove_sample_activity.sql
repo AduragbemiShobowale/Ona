@@ -39,7 +39,9 @@ begin
   update products p set on_hand = v.on_hand, reserved = 0 from (values ('ANK-01', 30), ('LACE-02', 8), ('ASO-03', 5), ('CAP-04', 2)) v(sku, on_hand)
     where p.business_id = demo_biz and p.sku = v.sku;
   update riders set licence_expiry = null, availability = 'available' where profile_id = demo_rider;
-  delete from audit_log where id > 46;
+  -- every order is gone, so nothing is reserved and no rider is on a trip; the audit log is kept as history
+  update products set reserved = 0 where reserved <> 0;
+  update riders set availability = 'available' where availability = 'on_trip';
 
   select jsonb_build_object('businesses', (select count(*) from businesses), 'profiles', (select count(*) from profiles),
     'orders', (select count(*) from orders), 'vehicles', (select count(*) from vehicles), 'notifications', (select count(*) from notifications)) into n;

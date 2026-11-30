@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase, rpc } from '../../lib/supabase'
 import { useLoad, q, Card, Kpi, PageHead, Loading, Empty, StatusBadge, Seg, Modal, ReasonModal, useAction, Badge, FileLink } from '../../components/ui'
-import { naira, windowLabel, minutesSince, VEHICLE, dateTime, timeOnly } from '../../lib/format'
+import { naira, windowLabel, minutesSince, VEHICLE, dateTime, timeOnly, bags as bagsLabel } from '../../lib/format'
 import Icon from '../../components/icons'
 import MapView from '../../components/Map'
 import OrderPanel from '../shared/OrderPanel'
@@ -69,7 +69,7 @@ export function Dispatch() {
       </div>
       {sel.length > 0 && (
         <div className="sel-bar">
-          <span>{sel.length} order{sel.length > 1 ? 's' : ''} · {need(picked).bags} bags · needs a {VEHICLE[need(picked).vehicle].toLowerCase()}</span>
+          <span>{sel.length} order{sel.length > 1 ? 's' : ''} · {bagsLabel(need(picked).bags)} · needs a {VEHICLE[need(picked).vehicle].toLowerCase()}</span>
           <span className="spacer" />
           <button className="btn ghost" style={{ color: '#fff' }} onClick={() => setSel([])}>Clear</button>
           <button className="btn sun" onClick={() => setAssign({ ids: sel, ...need(picked), suggested: false })}>Assign rider</button>
@@ -88,12 +88,12 @@ function AssignModal({ ids, bags, vehicle, suggested, onClose, onDone }) {
   return (
     <Modal title={`Assign a rider · ${ids.length} order${ids.length > 1 ? 's' : ''}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Back</button>
       <button className="btn primary" disabled={!rider || busy} onClick={() => run(() => rpc('create_route', { p_rider: rider, p_orders: ids, p_suggested: suggested, p_note: null }), 'Route sent to the rider').then((r) => { if (r) { onDone(); onClose() } })}>Send route</button></>}>
-      <p className="muted">Only riders who are available, not paused, with papers in date and a vehicle that carries {bags} bags ({VEHICLE[vehicle].toLowerCase()} or bigger) are listed.</p>
+      <p className="muted">Only riders who are available, not paused, with papers in date and a vehicle that carries {bagsLabel(bags)} ({VEHICLE[vehicle].toLowerCase()} or bigger) are listed.</p>
       {!data ? <Loading error={error} /> : data.length === 0 ? <div className="notice warn">No rider fits right now. Split the orders, or wait for a rider to come back.</div> : (
         <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 14 }}>{data.map((r) => (
           <label className="list-row" key={r.rider_id} style={{ cursor: 'pointer', background: rider === r.rider_id ? 'var(--indigo-50)' : undefined }}>
             <input type="radio" name="rider" checked={rider === r.rider_id} onChange={() => setRider(r.rider_id)} />
-            <div className="grow"><strong>{r.full_name}</strong><div className="muted small">{VEHICLE[r.vehicle_type]} {r.plate} · carries {r.capacity_bags} · {r.zone || 'any zone'} · {r.trips_today} route{r.trips_today === 1 ? '' : 's'} today</div></div>
+            <div className="grow"><strong>{r.full_name}</strong><div className="muted small">{VEHICLE[r.vehicle_type]} {r.plate} · carries {bagsLabel(r.capacity_bags)} · {r.zone || 'any zone'} · {r.trips_today} route{r.trips_today === 1 ? '' : 's'} today</div></div>
           </label>))}</div>
       )}
     </Modal>
