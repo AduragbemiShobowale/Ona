@@ -8,7 +8,6 @@ import Icon from '../../components/icons'
 
 const SIZE_RANK = { small: 1, medium: 2, large: 3, bulky: 4 }
 const suggest = (max, bags) => (max === 'bulky' || bags > 12 ? 'truck' : max === 'large' || bags > 6 ? 'van' : max === 'medium' || bags > 3 ? 'car' : 'bike')
-const bandIndex = (km, limits) => (km <= limits[0] ? 0 : km <= limits[1] ? 1 : km <= limits[2] ? 2 : 3)
 const typo = (e) => {
   const m = e.toLowerCase().match(/@(.+)$/)
   if (!m) return null
@@ -21,9 +20,11 @@ export default function NewOrder() {
   const nav = useNavigate()
   const { data, error } = useLoad(async () => ({
     products: await q(supabase.from('products').select('*').eq('active', true).order('name')),
-    settings: Object.fromEntries((await q(supabase.from('settings').select('key, value').in('key', ['fees', 'band_limits_km']))).map((s) => [s.key, s.value])),
+    // this shop's own customers only (never Ọ̀nà's whole customer list), newest first, with the last address the shop used
+    customers: await q(supabase.from('business_customers').select('email, display_name, last_order_at').order('last_order_at', { ascending: false }).limit(300)),
+    last: await q(supabase.from('orders').select('customer_email, drop_address, drop_landmark, drop_phone, zone').not('drop_address', 'is', null).order('created_at', { ascending: false }).limit(300)),
   }))
-  const [f, setF] = useState({ email: '', name: '', zone: 'Lekki', date: isoDay(1), address: '', landmark: '', phone: '', km: '3', note: '' })
+  const [f, setF] = useState({ email: '', name: '', zone: 'Lekki', date: isoDay(1), address: '', landmark: '', phone: '', note: '' })
   const [items, setItems] = useState([])
   const [slot, setSlot] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -37,7 +38,11 @@ export default function NewOrder() {
   const bags = Math.max(1, Math.ceil(nItems / 3))
   const maxSize = lines.reduce((m, i) => (SIZE_RANK[i.p.size_class] > SIZE_RANK[m] ? i.p.size_class : m), 'small')
   const vehicle = suggest(maxSize, bags)
-  const fee = data ? data.settings.fees?.[vehicle]?.[bandIndex(Number(f.km || 0), data.settings.band_limits_km || [5, 15, 30])] : null
+  // Ọ̀nà prices the trip from its zone table; the business never types a distance
+  const quote = useLoad(() => rpc('quote_delivery', { p_zone: f.zone, p_vehicle: vehicle }), [f.zone, vehicle])
+  const fee = quote.data?.fee ?? null
+  const known = data?.customers.find((c) => c.email === f.email.trim().toLowerCase())
+  const lastAddr = known && data?.last.find((o) => o.customer_email === known.email)
   const goods = lines.reduce((s, i) => s + Number(i.qty || 0) * Number(i.p.price), 0)
   const suggestion = typo(f.email)
   const over = lines.find((i) => Number(i.qty) > i.p.on_hand - i.p.reserved)
@@ -54,7 +59,7 @@ export default function NewOrder() {
         p_email: f.email, p_customer_name: f.name || null, p_items: lines.map((i) => ({ product_id: i.product_id, qty: Number(i.qty) })),
         p_window_start: slot, p_zone: f.zone,
         p_address: f.address ? { address: f.address, landmark: f.landmark, phone: f.phone, zone: f.zone } : null,
-        p_bags: bags, p_vehicle: null, p_distance_km: Number(f.km || 0), p_note: f.note || null,
+        p_bags: bags, p_vehicle: null, p_distance_km: null, p_note: f.note || null,
       })
       setDone(ref)
       toast.success(`Order ${ref} created`)
@@ -100,9 +105,11 @@ export default function NewOrder() {
           <Card title="2 · Customer">
             <div className="stack">
               <div className="grid-2">
-                <label className="field">Customer's e-mail <span className="hint">They track the order and hold the delivery code</span><input type="email" required value={f.email} onChange={set('email')} placeholder="kemi@example.com" /></label>
+                <label className="field">Customer's e-mail <span className="hint">They track the order and hold the delivery code</span><input type="email" required list="my-customers" value={f.email} onChange={(e) => { const v = e.target.value; const c = data?.customers.find((x) => x.email === v.trim().toLowerCase()); setF({ ...f, email: v, name: f.name || c?.display_name || '' }) }} placeholder="kemi@example.com" />
+                  <datalist id="my-customers">{(data?.customers || []).map((c) => <option key={c.email} value={c.email}>{c.display_name || ''}</option>)}</datalist></label>
                 <label className="field">Name <span className="hint">Optional</span><input value={f.name} onChange={set('name')} placeholder="Kemi Adeyemi" /></label>
               </div>
+              {known && <div className="notice info">One of your customers{known.display_name ? ` (${known.display_name})` : ''}.{lastAddr && <> Last delivered to {lastAddr.drop_address}. <a href="#use" onClick={(e) => { e.preventDefault(); setF({ ...f, address: lastAddr.drop_address, landmark: lastAddr.drop_landmark || '', phone: lastAddr.drop_phone || '', zone: ZONES.includes(lastAddr.zone) ? lastAddr.zone : f.zone }) }}>Use that address</a></>}</div>}
               {suggestion && <div className="notice warn">Did you mean <a href="#fix" onClick={(e) => { e.preventDefault(); setF({ ...f, email: suggestion }) }}>{suggestion}</a>?</div>}
               <label className="field">Delivery address <span className="hint">Leave empty to let the customer choose it in the app</span><input value={f.address} onChange={set('address')} placeholder="14 Bourdillon Road, Ikoyi" /></label>
               {f.address && <div className="grid-2">
@@ -135,7 +142,7 @@ export default function NewOrder() {
                 <dt>Items</dt><dd>{nItems}</dd>
                 <dt>Bags</dt><dd>{bags}</dd>
                 <dt>Vehicle</dt><dd><Badge tone="info">{VEHICLE[vehicle]}</Badge></dd>
-                <dt>Distance</dt><dd><input type="number" min="0" step="0.5" value={f.km} onChange={set('km')} style={{ height: 34, width: 90 }} /> km <span className="muted small">estimate</span></dd>
+                <dt>Distance</dt><dd>{quote.data ? <>about {quote.data.km} km <span className="muted small">{quote.data.from || 'your shop'} → {quote.data.to}, set by Ọ̀nà</span></> : '…'}</dd>
                 <dt>Delivery fee</dt><dd className="mono" style={{ fontSize: 20 }}>{naira(fee)}</dd>
                 <dt>Goods value</dt><dd className="mono">{naira(goods)} <div className="muted small">collected by you, not Ọ̀nà</div></dd>
               </dl>
