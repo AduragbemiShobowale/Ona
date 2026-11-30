@@ -310,5 +310,36 @@ begin
   if (owner_overview()->>'balance')::numeric >= 0 then raise exception 'FAIL: no credit after cancelling a paid order'; end if;
   reset role;
 
+  -- ---------- write probes by people with no shop (30 Nov acceptance test): refused, not just harmless
+  -- ord2 belongs to cu2; cu is a different customer
+  perform set_config('request.jwt.claims', json_build_object('sub', cu, 'role','authenticated')::text, true);
+  set local role authenticated;
+  begin perform set_order_address(ord2, '{"address":"99 Probe Street","zone":"Lekki"}'); raise exception 'FAIL: customer changed another customer''s address';
+  exception when others then if sqlerrm <> 'Order not found.' then raise exception 'FAIL: wrong refusal for address probe: %', sqlerrm; end if; end;
+  begin perform update_business(ba, '{"phone":"0800 000 0099"}'); raise exception 'FAIL: customer changed a shop';
+  exception when others then if sqlerrm <> 'You cannot change this business.' then raise exception 'FAIL: wrong refusal for shop probe: %', sqlerrm; end if; end;
+  if order_tracking(ord2) is not null then raise exception 'FAIL: customer tracked another customer''s order'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', rd2, 'role','authenticated')::text, true);
+  begin perform update_business(ba, '{"phone":"0800 000 0099"}'); raise exception 'FAIL: rider changed a shop';
+  exception when others then if sqlerrm <> 'You cannot change this business.' then raise exception 'FAIL: wrong refusal for rider shop probe: %', sqlerrm; end if; end;
+  perform set_config('request.jwt.claims', json_build_object('sub', ob, 'role','authenticated')::text, true);
+  if order_tracking(ord2) is not null then raise exception 'FAIL: another shop tracked this order'; end if;
+  reset role;
+
+  -- ---------- staff account whose role arrives after the insert (how the account service now saves it)
+  declare late uuid := gen_random_uuid(); late_rider uuid := gen_random_uuid();
+  begin
+    insert into auth.users (id, email, raw_app_meta_data, email_confirmed_at) values (late, 'f-late@ona.test', '{"provider":"email"}', now()),
+                                                                                     (late_rider, 'f-late-r@ona.test', '{"provider":"email"}', now());
+    update auth.users set raw_app_meta_data = raw_app_meta_data || jsonb_build_object('ona_role','owner','business_id',bb,'must_change_password',true) where id = late;
+    update auth.users set raw_app_meta_data = raw_app_meta_data || '{"ona_role":"rider","zone":"Yaba"}' where id = late_rider;
+    if (select role from profiles where id = late) <> 'owner' or (select business_id from profiles where id = late) <> bb
+       or not (select must_change_password from profiles where id = late) then raise exception 'FAIL: late owner role not applied'; end if;
+    if not exists (select 1 from riders where profile_id = late_rider and zone = 'Yaba') then raise exception 'FAIL: late rider row missing'; end if;
+    -- a user's own metadata never promotes them (only app metadata, which users cannot write, counts)
+    update auth.users set raw_user_meta_data = '{"ona_role":"super_admin"}' where id = cu2;
+    if (select role from profiles where id = cu2) <> 'customer' then raise exception 'FAIL: user metadata promoted a customer'; end if;
+  end;
+
   raise exception 'ALL FLOW TESTS PASSED';
 end $$;
