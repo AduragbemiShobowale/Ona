@@ -107,7 +107,7 @@ export default function Purchasing() {
         </div>
       )}
 
-      {edit && <PoModal po={edit} suppliers={suppliers.filter((s) => s.active)} products={products} onClose={() => setEdit(null)} onDone={reload} />}
+      {edit && <PoModal po={edit} suppliers={suppliers.filter((s) => s.active)} products={products} onClose={() => setEdit(null)} onDone={() => { setTab('orders'); reload() }} />}
       {view && (
         <Modal wide title={`${view.ref} · ${view.suppliers?.name}`} onClose={() => setView(null)} footer={<>
           {['draft', 'ordered'].includes(view.status) && <button className="btn danger" onClick={() => setCancel(view)}>Cancel order</button>}

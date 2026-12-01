@@ -61,10 +61,10 @@ export default function AuditLog() {
   const [term, setTerm] = useState('')
   const [more, setMore] = useState([])
   const [done, setDone] = useState(false)
-  const page = useLoad(async () => ({
-    rows: await rpc('admin_audit', { p_entity: kind || null, p_search: term || null, p_limit: 100 }),
-    mail: await rpc('email_status'),
-  }), [kind, term])
+  const page = useLoad(async () => {
+    const [rows, mail] = await Promise.all([rpc('admin_audit', { p_entity: kind || null, p_search: term || null, p_limit: 100 }), rpc('email_status')])
+    return { rows, mail }
+  }, [kind, term])
   const rows = page.data ? [...page.data.rows, ...more] : []
   const older = async () => {
     const r = await rpc('admin_audit', { p_entity: kind || null, p_search: term || null, p_before: rows.at(-1)?.id, p_limit: 100 })

@@ -64,7 +64,7 @@ export function Dispatch() {
             </div>))}</div>
         </Card>
       )}
-      <div className="grid-main">
+      <div className="grid-main wide-table">
         <Card title="Queue" pad={false}>
           {queue.length === 0 ? <Empty>No paid orders waiting. They appear here when the super admin confirms a receipt.</Empty> : (
             <div className="table-wrap"><table><thead><tr><th /><th>Order</th><th>Business</th><th>Drop zone</th><th>Window</th><th>Bags</th><th>Cleared?</th></tr></thead>
@@ -96,26 +96,20 @@ export function Dispatch() {
 }
 
 // Cleared for dispatch: worked out by the database (dispatch_checklist); a red check blocks the route.
+// What to say when a check fails.
+const PROBLEM = {
+  business: 'Business is deactivated', pickup: 'No pickup address for the shop', packed: 'Not packed yet', paid: 'Delivery fee not confirmed',
+  address: 'No delivery address', code: 'Delivery code locked or missing', phone: 'No customer phone', window: 'Delivery window has passed',
+}
+const problem = (k) => PROBLEM[k.key] || k.label
+
 function ClearedBadge({ c }) {
   if (!c) return <span className="muted">—</span>
   const fails = c.checks.filter((k) => !k.ok)
-  const title = fails.map((k) => `${k.blocking ? '✕' : '!'} ${k.label}`).join('\n') || 'All checks pass'
-  if (!c.cleared) return <span title={title}><Badge tone="bad">Blocked</Badge><div className="small bad-text">{fails.filter((k) => k.blocking).map((k) => k.label).join(', ')}</div></span>
-  if (c.warnings) return <span title={title}><Badge tone="warn">Cleared · {c.warnings} warning{c.warnings > 1 ? 's' : ''}</Badge><div className="small muted">{fails.map((k) => k.label).join(', ')}</div></span>
+  const title = fails.map((k) => `${k.blocking ? '✕' : '!'} ${problem(k)}`).join('\n') || 'All checks pass'
+  if (!c.cleared) return <span title={title}><Badge tone="bad">Blocked</Badge><div className="small bad-text">{fails.filter((k) => k.blocking).map(problem).join(', ')}</div></span>
+  if (c.warnings) return <span title={title}><Badge tone="warn">Cleared · {c.warnings} warning{c.warnings > 1 ? 's' : ''}</Badge><div className="small muted">{fails.map(problem).join(', ')}</div></span>
   return <span title={title}><Badge tone="good">Cleared</Badge></span>
-}
-
-export function Checklist({ c }) {
-  return (
-    <div className="vr">
-      {c.checks.map((k) => (
-        <div key={k.key} className={`vr-item ${k.ok ? 'pass' : k.blocking ? 'fail' : 'warn'}`}>
-          <strong>{k.ok ? '✓' : k.blocking ? '✕' : '!'}</strong>
-          <div>{k.label}{!k.ok && <span className="small"> · {k.blocking ? 'must be fixed before dispatch' : 'warning'}</span>}</div>
-        </div>
-      ))}
-    </div>
-  )
 }
 
 function AssignModal({ ids, bags, vehicle, suggested, hub, checks = [], onClose, onDone }) {
@@ -128,11 +122,11 @@ function AssignModal({ ids, bags, vehicle, suggested, hub, checks = [], onClose,
     <Modal title={`Assign a rider · ${ids.length} order${ids.length > 1 ? 's' : ''}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Back</button>
       <button className="btn primary" disabled={!rider || busy || notCleared.length > 0} onClick={() => run(() => rpc('create_route', { p_rider: rider, p_orders: ids, p_suggested: suggested, p_note: null }), 'Route sent to the rider').then((r) => { if (r) { onDone(); onClose() } })}>Send route</button></>}>
       {notCleared.length > 0 ? (
-        <div className="notice bad"><strong>Not cleared for dispatch</strong>{notCleared.map((c) => <span key={c.order_id}>{c.ref}: {c.checks.filter((k) => k.blocking && !k.ok).map((k) => k.label.toLowerCase()).join(', ')}</span>)}</div>
+        <div className="notice bad"><strong>Not cleared for dispatch</strong>{notCleared.map((c) => <span key={c.order_id}>{c.ref}: {c.checks.filter((k) => k.blocking && !k.ok).map(problem).join(', ')}</span>)}</div>
       ) : (
         <div className="notice good"><strong>✓ {checks.length} order{checks.length === 1 ? '' : 's'} cleared for dispatch</strong>
           <span className="small">Paid, packed, addresses and codes ready. This clearance is recorded in the audit log when you send the route.</span>
-          {warned.map((c) => <span key={c.order_id} className="small">! {c.ref}: {c.checks.filter((k) => !k.ok).map((k) => k.label.toLowerCase()).join(', ')}</span>)}
+          {warned.map((c) => <span key={c.order_id} className="small">! {c.ref}: {c.checks.filter((k) => !k.ok).map(problem).join(', ')}</span>)}
         </div>
       )}
       <p className="muted">Only riders who are available, not paused, with papers in date and a vehicle that carries {bagsLabel(bags)} ({VEHICLE[vehicle].toLowerCase()} or bigger) are listed{hub && hub !== 'none' ? '; riders from this hub come first' : ''}.</p>
