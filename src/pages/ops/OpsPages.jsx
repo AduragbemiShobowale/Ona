@@ -9,16 +9,27 @@ import { issueLabel } from '../admin/AdminPages'
 
 // ------------------------------------------------------------ dispatch board: paid orders, suggested routes, assign a rider
 export function Dispatch() {
-  const { data, error, reload } = useLoad(async () => ({
-    ov: await rpc('ops_overview'),
-    queue: await q(supabase.from('orders').select('id, ref, zone, window_start, window_end, bags, vehicle_type, drop_lat, drop_lng, businesses(name, zone, pickup_lat, pickup_lng)').eq('status', 'ready_for_pickup').order('window_start')),
-    suggestions: await rpc('suggest_routes'),
-  }))
+  const { data, error, reload } = useLoad(async () => {
+    const queue = await q(supabase.from('orders').select('id, ref, zone, window_start, window_end, bags, vehicle_type, drop_lat, drop_lng, businesses(name, zone, pickup_lat, pickup_lng)').eq('status', 'ready_for_pickup').order('window_start'))
+    const checks = queue.length ? await rpc('dispatch_checklist', { p_orders: queue.map((o) => o.id) }) : []
+    return { ov: await rpc('ops_overview'), queue, checks, suggestions: await rpc('suggest_routes'), hubs: await rpc('hub_list') }
+  })
   const [sel, setSel] = useState([])
   const [assign, setAssign] = useState(null)
   const [open, setOpen] = useState(null)
+  const [hub, setHub] = useState('')
   if (!data) return <Loading error={error} />
-  const { ov, queue, suggestions } = data
+  const { ov, checks, hubs } = data
+  const openHubs = hubs.filter((h) => h.active)
+  const hubOf = (zone) => openHubs.find((h) => h.zones.includes(zone))?.id || 'none'
+  const check = Object.fromEntries(checks.map((c) => [c.order_id, c]))
+  const inHub = (o) => !hub || hubOf(o.businesses?.zone) === hub
+  const queue = data.queue.filter(inHub)
+  const suggestions = data.suggestions.filter((g) => !hub || hubOf(g.pickup_zone === '—' ? null : g.pickup_zone) === hub)
+  const blocked = (ids) => ids.filter((id) => check[id] && !check[id].cleared)
+  const hubTabs = openHubs.length ? [{ value: '', label: 'All hubs', count: data.queue.length },
+    ...openHubs.map((h) => ({ value: h.id, label: h.name, count: data.queue.filter((o) => hubOf(o.businesses?.zone) === h.id).length })),
+    ...(data.queue.some((o) => hubOf(o.businesses?.zone) === 'none') ? [{ value: 'none', label: 'No hub', count: data.queue.filter((o) => hubOf(o.businesses?.zone) === 'none').length }] : [])] : null
   const toggle = (id) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
   const picked = queue.filter((o) => sel.includes(o.id))
   const rank = { bike: 1, car: 2, van: 3, truck: 4 }
@@ -37,6 +48,7 @@ export function Dispatch() {
         <Kpi icon="alert" label="Needs you" value={ov.failed_open + ov.codes_locked + ov.claims_open} note={`${ov.failed_open} failed · ${ov.codes_locked} codes locked · ${ov.claims_open} claims`} to="/disputes" tone={ov.failed_open + ov.codes_locked + ov.claims_open ? 'alert' : ''} />
         <Kpi icon="bike" label="Riders available" value={`${ov.counts?.riders_available}/${ov.counts?.riders}`} note={ov.licences_expiring ? `${ov.licences_expiring} licence${ov.licences_expiring > 1 ? 's' : ''} expire within 30 days` : `${ov.delivered_today} delivered today`} to="/fleet" />
       </div>
+      {hubTabs && <div style={{ marginBottom: 16 }}><Seg value={hub} onChange={(v) => { setHub(v); setSel([]) }} options={hubTabs} /></div>}
       {suggestions.length > 0 && (
         <Card title="Suggested routes" pad={false}>
           <div className="list">{suggestions.map((g, i) => (
@@ -47,19 +59,21 @@ export function Dispatch() {
                 <div className="muted small">Pickup {g.pickup_zone} → drop {g.drop_zone} · {windowLabel(g.window_start, g.window_end)} · {g.bags} bag{g.bags > 1 ? 's' : ''} · needs a {VEHICLE[g.vehicle].toLowerCase()} · {g.refs.join(', ')}</div>
               </div>
               <button className="btn sm" onClick={() => setSel(g.order_ids)}>Edit</button>
-              <button className="btn sm primary" onClick={() => setAssign({ ids: g.order_ids, ...need(queue.filter((o) => g.order_ids.includes(o.id))), suggested: true })}>Assign rider</button>
+              <button className="btn sm primary" disabled={blocked(g.order_ids).length > 0} title={blocked(g.order_ids).length ? 'An order in this route is not cleared for dispatch' : undefined}
+                onClick={() => setAssign({ ids: g.order_ids, ...need(data.queue.filter((o) => g.order_ids.includes(o.id))), suggested: true, hub: hubOf(g.pickup_zone) })}>Assign rider</button>
             </div>))}</div>
         </Card>
       )}
-      <div className="grid-main">
+      <div className="grid-main wide-table">
         <Card title="Queue" pad={false}>
           {queue.length === 0 ? <Empty>No paid orders waiting. They appear here when the super admin confirms a receipt.</Empty> : (
-            <div className="table-wrap"><table><thead><tr><th /><th>Order</th><th>Business</th><th>Drop zone</th><th>Window</th><th>Bags</th></tr></thead>
+            <div className="table-wrap"><table><thead><tr><th /><th>Order</th><th>Business</th><th>Drop zone</th><th>Window</th><th>Bags</th><th>Cleared?</th></tr></thead>
               <tbody>{queue.map((o) => <tr key={o.id} onClick={() => setOpen(o.id)} style={{ cursor: 'pointer' }}>
-                <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(o.id)} onChange={() => toggle(o.id)} aria-label={`Select ${o.ref}`} /></td>
+                <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(o.id)} disabled={check[o.id] && !check[o.id].cleared} onChange={() => toggle(o.id)} aria-label={`Select ${o.ref}`} /></td>
                 <td className="mono"><strong>{o.ref}</strong></td><td>{o.businesses?.name}<div className="muted small">{o.businesses?.zone}</div></td><td>{o.zone}</td>
                 <td className="nowrap small">{windowLabel(o.window_start, o.window_end)}{minutesSince(o.window_start) > 0 && <div><Badge tone="bad">window started</Badge></div>}</td>
-                <td className="nowrap">{o.bags} · {VEHICLE[o.vehicle_type]}</td></tr>)}</tbody></table></div>
+                <td className="nowrap">{o.bags} · {VEHICLE[o.vehicle_type]}</td>
+                <td><ClearedBadge c={check[o.id]} /></td></tr>)}</tbody></table></div>
           )}
         </Card>
         <Card title="Map">
@@ -72,28 +86,55 @@ export function Dispatch() {
           <span>{sel.length} order{sel.length > 1 ? 's' : ''} · {bagsLabel(need(picked).bags)} · needs a {VEHICLE[need(picked).vehicle].toLowerCase()}</span>
           <span className="spacer" />
           <button className="btn ghost" style={{ color: '#fff' }} onClick={() => setSel([])}>Clear</button>
-          <button className="btn sun" onClick={() => setAssign({ ids: sel, ...need(picked), suggested: false })}>Assign rider</button>
+          <button className="btn sun" onClick={() => setAssign({ ids: sel, ...need(picked), suggested: false, hub: hubOf(picked[0]?.businesses?.zone) })}>Assign rider</button>
         </div>
       )}
-      {assign && <AssignModal {...assign} onClose={() => setAssign(null)} onDone={() => { setSel([]); reload() }} />}
+      {assign && <AssignModal {...assign} checks={assign.ids.map((id) => check[id]).filter(Boolean)} onClose={() => setAssign(null)} onDone={() => { setSel([]); reload() }} />}
       {open && <OrderPanel ops id={open} onClose={() => setOpen(null)} />}
     </>
   )
 }
 
-function AssignModal({ ids, bags, vehicle, suggested, onClose, onDone }) {
-  const { data, error } = useLoad(() => rpc('available_riders', { p_vehicle: vehicle, p_bags: bags }), [vehicle, bags])
+// Cleared for dispatch: worked out by the database (dispatch_checklist); a red check blocks the route.
+// What to say when a check fails.
+const PROBLEM = {
+  business: 'Business is deactivated', pickup: 'No pickup address for the shop', packed: 'Not packed yet', paid: 'Delivery fee not confirmed',
+  address: 'No delivery address', code: 'Delivery code locked or missing', phone: 'No customer phone', window: 'Delivery window has passed',
+}
+const problem = (k) => PROBLEM[k.key] || k.label
+
+function ClearedBadge({ c }) {
+  if (!c) return <span className="muted">—</span>
+  const fails = c.checks.filter((k) => !k.ok)
+  const title = fails.map((k) => `${k.blocking ? '✕' : '!'} ${problem(k)}`).join('\n') || 'All checks pass'
+  if (!c.cleared) return <span title={title}><Badge tone="bad">Blocked</Badge><div className="small bad-text">{fails.filter((k) => k.blocking).map(problem).join(', ')}</div></span>
+  if (c.warnings) return <span title={title}><Badge tone="warn">Cleared · {c.warnings} warning{c.warnings > 1 ? 's' : ''}</Badge><div className="small muted">{fails.map(problem).join(', ')}</div></span>
+  return <span title={title}><Badge tone="good">Cleared</Badge></span>
+}
+
+function AssignModal({ ids, bags, vehicle, suggested, hub, checks = [], onClose, onDone }) {
+  const { data, error } = useLoad(() => rpc('available_riders', { p_vehicle: vehicle, p_bags: bags, p_hub: hub && hub !== 'none' ? hub : null }), [vehicle, bags, hub])
+  const notCleared = checks.filter((c) => !c.cleared)
+  const warned = checks.filter((c) => c.cleared && c.warnings)
   const [rider, setRider] = useState(null)
   const [run, busy] = useAction()
   return (
     <Modal title={`Assign a rider · ${ids.length} order${ids.length > 1 ? 's' : ''}`} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Back</button>
-      <button className="btn primary" disabled={!rider || busy} onClick={() => run(() => rpc('create_route', { p_rider: rider, p_orders: ids, p_suggested: suggested, p_note: null }), 'Route sent to the rider').then((r) => { if (r) { onDone(); onClose() } })}>Send route</button></>}>
-      <p className="muted">Only riders who are available, not paused, with papers in date and a vehicle that carries {bagsLabel(bags)} ({VEHICLE[vehicle].toLowerCase()} or bigger) are listed.</p>
+      <button className="btn primary" disabled={!rider || busy || notCleared.length > 0} onClick={() => run(() => rpc('create_route', { p_rider: rider, p_orders: ids, p_suggested: suggested, p_note: null }), 'Route sent to the rider').then((r) => { if (r) { onDone(); onClose() } })}>Send route</button></>}>
+      {notCleared.length > 0 ? (
+        <div className="notice bad"><strong>Not cleared for dispatch</strong>{notCleared.map((c) => <span key={c.order_id}>{c.ref}: {c.checks.filter((k) => k.blocking && !k.ok).map(problem).join(', ')}</span>)}</div>
+      ) : (
+        <div className="notice good"><strong>✓ {checks.length} order{checks.length === 1 ? '' : 's'} cleared for dispatch</strong>
+          <span className="small">Paid, packed, addresses and codes ready. This clearance is recorded in the audit log when you send the route.</span>
+          {warned.map((c) => <span key={c.order_id} className="small">! {c.ref}: {c.checks.filter((k) => !k.ok).map(problem).join(', ')}</span>)}
+        </div>
+      )}
+      <p className="muted">Only riders who are available, not paused, with papers in date and a vehicle that carries {bagsLabel(bags)} ({VEHICLE[vehicle].toLowerCase()} or bigger) are listed{hub && hub !== 'none' ? '; riders from this hub come first' : ''}.</p>
       {!data ? <Loading error={error} /> : data.length === 0 ? <div className="notice warn">No rider fits right now. Split the orders, or wait for a rider to come back.</div> : (
         <div className="list" style={{ border: '1px solid var(--line)', borderRadius: 14 }}>{data.map((r) => (
           <label className="list-row" key={r.rider_id} style={{ cursor: 'pointer', background: rider === r.rider_id ? 'var(--indigo-50)' : undefined }}>
             <input type="radio" name="rider" checked={rider === r.rider_id} onChange={() => setRider(r.rider_id)} />
-            <div className="grow"><strong>{r.full_name}</strong><div className="muted small">{VEHICLE[r.vehicle_type]} {r.plate} · carries {bagsLabel(r.capacity_bags)} · {r.zone || 'any zone'} · {r.trips_today} route{r.trips_today === 1 ? '' : 's'} today</div></div>
+            <div className="grow"><strong>{r.full_name}</strong><div className="muted small">{VEHICLE[r.vehicle_type]} {r.plate} · carries {bagsLabel(r.capacity_bags)} · {r.hub || 'no hub'} · {r.zone || 'any zone'} · {r.trips_today} route{r.trips_today === 1 ? '' : 's'} today</div></div>
           </label>))}</div>
       )}
     </Modal>

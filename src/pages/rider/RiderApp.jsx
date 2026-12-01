@@ -1,7 +1,7 @@
 import toast from 'react-hot-toast'
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { rpc } from '../../lib/supabase'
+import { rpc, supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { useLoad, Card, PageHead, Loading, Empty, ReasonModal, useAction, PhotoInput, Kpi } from '../../components/ui'
 import { windowLabel, minutesSince, VEHICLE, dateTime, timeOnly, bags as bagsLabel } from '../../lib/format'
@@ -197,6 +197,7 @@ function History() {
 export function RiderHome() {
   const { data } = useLoad(() => rpc('rider_route'))
   const hist = useLoad(() => rpc('rider_history'))
+  const base = useLoad(async () => (await supabase.from('hubs').select('name,address,landmark,phone').maybeSingle()).data)
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' })
   const done = (hist.data || []).filter((r) => r.finished_at && new Date(r.finished_at).toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' }) === today)
   const route = data?.route
@@ -216,6 +217,15 @@ export function RiderHome() {
         <Kpi icon="route" label="Routes today" value={done.length} />
         <Kpi icon="check" label="Delivered today" value={done.reduce((a, r) => a + Number(r.delivered || 0), 0)} />
       </div>
+      {base.data && (
+        <Card title="Your hub">
+          <div className="row" style={{ alignItems: 'flex-start' }}>
+            <Icon name="map" />
+            <div><b>{base.data.name}</b><div className="muted small">{base.data.address}{base.data.landmark ? ` · ${base.data.landmark}` : ''}</div>
+              {base.data.phone && <a className="small" href={`tel:${base.data.phone}`}>{base.data.phone}</a>}</div>
+          </div>
+        </Card>
+      )}
       <p className="muted small">Pay is handled by Ọ̀nà Operations and does not show in this app.</p>
     </>
   )

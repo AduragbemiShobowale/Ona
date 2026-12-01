@@ -7,8 +7,8 @@ declare
   ba uuid; bb uuid; v1 uuid; v2 uuid; p1 uuid; p2 uuid; ord uuid; ord2 uuid; oref text; oref2 text; w timestamptz; w2 timestamptz;
   req uuid; pay uuid; rt uuid; rt2 uuid; pstop uuid; hstop uuid; code text; j jsonb; n int; ok boolean; cl uuid; i int;
 begin
-  insert into businesses (name, zone, pickup_lat, pickup_lng) values ('Flow Shop A', 'Lekki', 6.4474, 3.4721) returning id into ba;
-  insert into businesses (name, zone) values ('Flow Shop B', 'Yaba') returning id into bb;
+  insert into businesses (name, zone, pickup_lat, pickup_lng, pickup_address) values ('Flow Shop A', 'Lekki', 6.4474, 3.4721, '3 Admiralty Way, Lekki') returning id into ba;
+  insert into businesses (name, zone, pickup_address) values ('Flow Shop B', 'Yaba', '12 Herbert Macaulay Way, Yaba') returning id into bb;
   insert into auth.users (id, email, raw_app_meta_data, email_confirmed_at) values
     (sa, 'f-sa@ona.test', '{"ona_role":"super_admin"}', now()),
     (op, 'f-op@ona.test', '{"ona_role":"operations"}', now()),
@@ -143,7 +143,30 @@ begin
   j := suggest_routes(); if jsonb_array_length(j) < 1 then raise exception 'FAIL: no route suggestion'; end if;
   ok := false; begin perform create_route(rd, array[ord, ord2]); exception when others then ok := true; end;
   if not ok then raise exception 'FAIL: a bike was given an order that needs a car'; end if;
+  -- 0017 cleared for dispatch: both orders pass every blocking check
+  j := dispatch_checklist(array[ord, ord2]);
+  if jsonb_array_length(j) <> 2 or exists (select 1 from jsonb_array_elements(j) c where not (c->>'cleared')::boolean) then
+    raise exception 'FAIL: paid, packed orders with addresses not cleared: %', j; end if;
+  reset role;
+  update businesses set pickup_address = null where id = ba;   -- the shop's pickup address goes missing
+  perform set_config('request.jwt.claims', json_build_object('sub', op, 'role','authenticated')::text, true);
+  set local role authenticated;
+  ok := false; begin perform create_route(rd2, array[ord, ord2], true); exception when others then ok := sqlerrm like 'Not cleared for dispatch:%pickup address%'; end;
+  if not ok then raise exception 'FAIL: an order without a pickup address was dispatched'; end if;
+  reset role;
+  update businesses set pickup_address = '3 Admiralty Way, Lekki' where id = ba;
+  perform set_config('request.jwt.claims', json_build_object('sub', oa, 'role','authenticated')::text, true);
+  set local role authenticated;
+  ok := false; begin perform dispatch_checks(ord); exception when others then ok := true; end;
+  if not ok then raise exception 'FAIL: an owner called dispatch_checks directly'; end if;
+  if dispatch_checklist(array[ord]) is not null then raise exception 'FAIL: an owner read the dispatch checklist'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', op, 'role','authenticated')::text, true);
   rt := create_route(rd2, array[ord, ord2], true);
+  reset role;
+  if not exists (select 1 from audit_log where entity = 'route' and entity_id = rt::text and action = 'cleared_for_dispatch' and user_id = op) then
+    raise exception 'FAIL: clearance not written to the audit log'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', op, 'role','authenticated')::text, true);
+  set local role authenticated;
   if (select status from orders where id = ord) <> 'rider_assigned' then raise exception 'FAIL: not assigned'; end if;
   reset role;
 
@@ -406,6 +429,110 @@ begin
     reset role;
     if exists (select 1 from businesses where id = spare) or exists (select 1 from auth.users where id = spare_owner) then raise exception 'FAIL: unused business or its owner not removed'; end if;
   end;
+
+  -- ---------- 0015: hubs (rider bases)
+  declare h uuid; h2 uuid;
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', op, 'role','authenticated')::text, true);
+    set local role authenticated;
+    ok := false; begin perform save_hub(null, 'Ops Hub', '1 Somewhere Road', array['Lekki']); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: Operations created a hub'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', sa, 'role','authenticated')::text, true);
+    ok := false; begin perform save_hub(null, 'Bad Hub', '1 Somewhere Road', array['Atlantis']); exception when others then ok := sqlerrm like 'Unknown zone%'; end;
+    if not ok then raise exception 'FAIL: hub with an unknown zone allowed'; end if;
+    h := save_hub(null, 'Flow Hub Lekki', '1 Hub Road, Lekki', array['Lekki','Ikoyi']);
+    h2 := save_hub(null, 'Flow Hub Yaba', '2 Hub Road, Yaba', array['Yaba'], null, null, 6.5, 3.37);
+    if (select lat from hubs where id = h) is null then raise exception 'FAIL: hub without a pin did not get its zone centre'; end if;
+    if hub_for_zone('Ikoyi') <> h then raise exception 'FAIL: hub_for_zone'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', op, 'role','authenticated')::text, true);
+    perform set_rider_hub(rd2, h); perform set_vehicle_hub(v2, h); perform set_rider_hub(rd, h2);
+    if jsonb_array_length(hub_list()) < 2 then raise exception 'FAIL: Operations cannot list hubs'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', rd2, 'role','authenticated')::text, true);
+    select count(*) into n from hubs; if n <> 1 then raise exception 'FAIL: rider sees % hubs (should see only their own)', n; end if;
+    ok := false; begin perform set_rider_hub(rd2, h2); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: a rider moved themselves to another hub'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', oa, 'role','authenticated')::text, true);
+    select count(*) into n from hubs; if n <> 0 then raise exception 'FAIL: an owner sees hubs'; end if;
+    if hub_list() is not null then raise exception 'FAIL: an owner listed hubs'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', sa, 'role','authenticated')::text, true);
+    ok := false; begin perform set_hub_active(h, false, 'Closing for the test'); exception when others then ok := sqlerrm like 'Move its%'; end;
+    if not ok then raise exception 'FAIL: closed a hub that still has riders'; end if;
+    reset role;
+  end;
+
+  -- ---------- 0016: purchasing (owner only; nobody else sees costs)
+  declare sup uuid; po uuid; it bigint; before_qty int;
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', oa, 'role','authenticated')::text, true);
+    set local role authenticated;
+    sup := save_supplier(null, 'Flow Textiles', 'Mr Bayo', '0803 222 3333', 'bayo@flowtextiles.test');
+    ok := false; begin perform save_supplier(null, 'Flow Textiles'); exception when others then ok := sqlerrm like 'You already have%'; end;
+    if not ok then raise exception 'FAIL: duplicate supplier allowed'; end if;
+    po := save_purchase_order(null, sup, jsonb_build_array(jsonb_build_object('product_id', p1, 'qty', 5, 'unit_cost', 8000)), current_date + 2);
+    select id into it from purchase_order_items where po_id = po;
+    select on_hand into before_qty from products where id = p1;
+    ok := false; begin perform receive_purchase_order(po, jsonb_build_array(jsonb_build_object('item_id', it, 'qty', 5))); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: received a draft that was never sent'; end if;
+    perform set_purchase_order_status(po, 'ordered');
+    ok := false; begin perform save_purchase_order(po, sup, jsonb_build_array(jsonb_build_object('product_id', p1, 'qty', 1))); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: changed a purchase order already sent'; end if;
+    if receive_purchase_order(po, jsonb_build_array(jsonb_build_object('item_id', it, 'qty', 3))) <> 'part_received' then raise exception 'FAIL: part delivery'; end if;
+    if (select on_hand from products where id = p1) <> before_qty + 3 then raise exception 'FAIL: received goods not added to stock'; end if;
+    ok := false; begin perform set_purchase_order_status(po, 'cancelled', 'Changed my mind'); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: cancelled a part-received order'; end if;
+    if receive_purchase_order(po, jsonb_build_array(jsonb_build_object('item_id', it, 'qty', 2))) <> 'received' then raise exception 'FAIL: full delivery'; end if;
+    if (select count(*) from stock_movements where po_id = po and kind = 'stock_in') <> 2 then raise exception 'FAIL: stock history not linked to the PO'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', ob, 'role','authenticated')::text, true);
+    select count(*) into n from suppliers; if n <> 0 then raise exception 'FAIL: owner B sees A''s suppliers'; end if;
+    select count(*) into n from purchase_orders; if n <> 0 then raise exception 'FAIL: owner B sees A''s purchase orders'; end if;
+    ok := false; begin perform save_purchase_order(null, sup, jsonb_build_array(jsonb_build_object('product_id', p1, 'qty', 1))); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: owner B ordered from A''s supplier'; end if;
+    ok := false; begin perform receive_purchase_order(po, '[]'::jsonb, true); exception when others then ok := true; end;
+    if not ok then raise exception 'FAIL: owner B received A''s purchase order'; end if;
+    foreach i in array array[1,2,3] loop
+      perform set_config('request.jwt.claims', json_build_object('sub', (array[sa, op, cu])[i], 'role','authenticated')::text, true);
+      select count(*) into n from purchase_order_items; if n <> 0 then raise exception 'FAIL: % sees purchase costs', (array['super admin','Operations','customer'])[i]; end if;
+      select count(*) into n from purchase_orders; if n <> 0 then raise exception 'FAIL: % sees purchase orders', (array['super admin','Operations','customer'])[i]; end if;
+      select count(*) into n from suppliers; if n <> 0 then raise exception 'FAIL: % sees suppliers', (array['super admin','Operations','customer'])[i]; end if;
+    end loop;
+    reset role;
+  end;
+
+  -- ---------- 0018: audit log screen (super admin only)
+  perform set_config('request.jwt.claims', json_build_object('sub', sa, 'role','authenticated')::text, true);
+  set local role authenticated;
+  j := admin_audit();
+  if jsonb_array_length(j) < 1 then raise exception 'FAIL: audit screen empty'; end if;
+  if not exists (select 1 from jsonb_array_elements(j) x where x->>'action' = 'cleared_for_dispatch' and x->>'subject' like 'RT-%') then
+    raise exception 'FAIL: audit screen misses the dispatch clearance'; end if;
+  if jsonb_array_length(admin_audit('hubs')) < 2 then raise exception 'FAIL: audit filter by hubs'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', op, 'role','authenticated')::text, true);
+  if admin_audit() is not null then raise exception 'FAIL: Operations read the audit screen'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', oa, 'role','authenticated')::text, true);
+  if admin_audit() is not null then raise exception 'FAIL: an owner read the audit screen'; end if;
+  reset role;
+
+  -- ---------- 0019: customer e-mails go to the outbox; test domains are skipped; nobody reads the outbox
+  if exists (select 1 from email_outbox where to_email like '%@ona.test') then raise exception 'FAIL: e-mail queued for a .test address'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', oa, 'role','authenticated')::text, true);
+  set local role authenticated;
+  oref := send_order('Flow.Buyer@mail.com', 'Funmi Ade', jsonb_build_array(jsonb_build_object('product_id', p1, 'qty', 1)), w2, 'Lekki');
+  select count(*) into n from email_outbox; if n <> 0 then raise exception 'FAIL: an owner reads the e-mail outbox'; end if;
+  ok := false; begin perform email_claim('guess', 5); exception when others then ok := true; end;
+  if not ok then raise exception 'FAIL: a signed-in user called email_claim'; end if;
+  if email_status() is not null then raise exception 'FAIL: an owner read e-mail status'; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub', sa, 'role','authenticated')::text, true);
+  if (email_status()->>'waiting')::int < 1 then raise exception 'FAIL: e-mail status shows nothing waiting'; end if;
+  reset role;
+  if not exists (select 1 from email_outbox where to_email = 'flow.buyer@mail.com' and kind = 'order_sent' and body like '%Hello Funmi,%' and body like '%' || oref || '%'
+                 and body like '%/orders/%' and body like '%Sign up with this e-mail%') then raise exception 'FAIL: order e-mail not queued for a customer without an account'; end if;
+  if exists (select 1 from email_outbox where body ~ '\m\d{6}\M') then raise exception 'FAIL: an e-mail contains a six-digit code'; end if;
+  ok := false; begin perform email_claim('wrong-key', 5); exception when others then ok := sqlerrm = 'Not allowed.'; end;
+  if not ok then raise exception 'FAIL: email_claim accepted a wrong key'; end if;
+  j := (select jsonb_agg(c) from email_claim((select value from private.secrets where key = 'email_hook_key'), 50) c);
+  if jsonb_array_length(j) < 1 then raise exception 'FAIL: email_claim returned nothing'; end if;
+  perform email_done((select value from private.secrets where key = 'email_hook_key'), (j->0->>'id')::bigint);
+  if (select sent_at from email_outbox where id = (j->0->>'id')::bigint) is null then raise exception 'FAIL: email_done did not mark it sent'; end if;
 
   raise exception 'ALL FLOW TESTS PASSED';
 end $$;

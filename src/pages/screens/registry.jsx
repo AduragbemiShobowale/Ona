@@ -1,6 +1,9 @@
 import Businesses from '../admin/Businesses'
 import Staff from '../admin/Staff'
 import Fleet from '../ops/Fleet'
+import Hubs from '../admin/Hubs'
+import AuditLog from '../admin/AuditLog'
+import Purchasing from '../owner/Purchasing'
 import { AdminOverview, AdminPayments, AdminOrders, FeesSettings } from '../admin/AdminPages'
 import { Dispatch, LiveTrips, Disputes, RiderPay } from '../ops/OpsPages'
 import { OwnerHome, OwnerOrders, Stock, MyCustomers, OwnerPayments, OwnerFeedback } from '../owner/OwnerPages'
@@ -25,15 +28,18 @@ export const SCREENS = {
     { path: '/orders', label: 'All orders', icon: 'box', group: 'Today', component: AdminOrders },
     { path: '/businesses', label: 'Businesses', icon: 'store', group: 'People', component: Businesses },
     { path: '/staff', label: 'Staff', icon: 'people', group: 'People', component: Staff },
+    { path: '/hubs', label: 'Hubs', icon: 'map', group: 'People', component: Hubs },
     { path: '/riders', label: 'Riders & vehicles', icon: 'bike', group: 'People', component: () => <Fleet readOnly /> },
     { path: '/rider-pay', label: 'Rider pay', icon: 'money', group: 'People', component: RiderPay },
     { path: '/fees', label: 'Fees & slots', icon: 'sliders', group: 'Settings', component: FeesSettings },
+    { path: '/audit', label: 'Audit log', icon: 'history', group: 'Settings', component: AuditLog },
   ],
   operations: [
     { path: '/', label: 'Dispatch', icon: 'route', end: true, group: 'Today', component: Dispatch, count: count('orders', (q) => q.eq('status', 'ready_for_pickup')) },
     { path: '/trips', label: 'Live trips', icon: 'live', group: 'Today', component: LiveTrips, count: count('routes', (q) => q.in('status', ['offered', 'active'])) },
     { path: '/disputes', label: 'Disputes & claims', icon: 'shield', group: 'Today', component: Disputes, count: count('issues', (q) => q.eq('status', 'open')) },
     { path: '/fleet', label: 'Riders & vehicles', icon: 'bike', group: 'Fleet', component: Fleet },
+    { path: '/hubs', label: 'Hubs', icon: 'map', group: 'Fleet', component: () => <Hubs readOnly /> },
     { path: '/rider-pay', label: 'Rider pay', icon: 'money', group: 'Fleet', component: RiderPay },
   ],
   owner: [
@@ -42,6 +48,7 @@ export const SCREENS = {
     { path: '/new-order', label: 'New order', icon: 'plus', group: 'Today', component: NewOrder },
     { path: '/payments', label: 'Payments', icon: 'card', group: 'Today', component: OwnerPayments, count: count('dispatch_requests', (q) => q.eq('status', 'awaiting_payment')) },
     { path: '/stock', label: 'Stock', icon: 'layers', group: 'Business', component: Stock },
+    { path: '/purchasing', label: 'Purchasing', icon: 'truck', group: 'Business', component: Purchasing, count: count('purchase_orders', (q) => q.in('status', ['ordered', 'part_received'])) },
     { path: '/bulk', label: 'Bulk orders', icon: 'upload', group: 'Business', component: Bulk },
     { path: '/customers', label: 'My customers', icon: 'people', group: 'Business', component: MyCustomers },
     { path: '/feedback', label: 'Feedback & claims', icon: 'star', group: 'Business', component: OwnerFeedback },
