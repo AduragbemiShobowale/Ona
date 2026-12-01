@@ -8,6 +8,7 @@ import Icon from '../../components/icons'
 import PasswordInput from '../../components/PasswordInput'
 import { markActive, takeSignOutReason } from '../../components/IdleSignOut'
 import { loginAddress } from '../../lib/login'
+import { takeLinkError } from '../../lib/linkError'
 
 // Password rule shared by sign-up and set-password: 8+ characters, a letter and a number, not a common password.
 const COMMON = ['password', 'password1', '12345678', '123456789', 'qwerty123', 'iloveyou', 'abcd1234', 'password123', '11111111', 'passw0rd']
@@ -67,6 +68,7 @@ export function AuthFrame({ children, label = 'Sign in', no }) {
 
 export function Login() {
   const [notice] = useState(() => takeSignOutReason())
+  const [linkErr] = useState(() => takeLinkError())
   const [who, setWho] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -84,6 +86,7 @@ export function Login() {
     <AuthFrame label="Sign in">
       <div><h1>Welcome back</h1><p className="muted" style={{ marginTop: 6 }}>Riders can sign in with their phone number.</p></div>
       {notice && <div className="notice info">{notice}</div>}
+      {linkErr && <div className="notice warn">{linkErr.text} <Link to={linkErr.to}>{linkErr.action}</Link></div>}
       <form className="stack" onSubmit={submit}>
         <label className="field">E-mail or phone number<input type="text" inputMode="email" autoComplete="username" placeholder="you@example.com or 0803…" value={who} onChange={(e) => setWho(e.target.value)} required /></label>
         <label className="field">Password<PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
