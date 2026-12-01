@@ -26,7 +26,7 @@ export default function App() {
       </Routes>
     )
   }
-  if (recovery) return <SetPassword />
+  if (recovery) return <SetPassword recovery />
   if (account?.error || !profile) {
     return <AuthFrame><h1>Could not load your account</h1><p>{account?.error || 'No profile found.'}</p><div className="row"><button className="btn primary" onClick={refresh}>Try again</button><button className="btn" onClick={signOut}>Sign out</button></div></AuthFrame>
   }

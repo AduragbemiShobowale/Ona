@@ -178,8 +178,8 @@ export function Forgot() {
 }
 
 // Used for a recovery link and for the forced first-sign-in change.
-export function SetPassword({ forced }) {
-  const { setRecovery, refresh, signOut } = useAuth()
+export function SetPassword({ forced, recovery }) {
+  const { setRecovery, refresh, signOut, user } = useAuth()
   const [p1, setP1] = useState('')
   const [p2, setP2] = useState('')
   const [busy, setBusy] = useState(false)
@@ -200,17 +200,19 @@ export function SetPassword({ forced }) {
   const body = (
     <>
       <div><h1>{forced ? 'Make it yours' : 'Set a new password'}</h1>
-        {forced && <p className="muted" style={{ marginTop: 6 }}>You signed in with a temporary password. Choose your own to continue.</p>}</div>
+        {forced && <p className="muted" style={{ marginTop: 6 }}>You signed in with a temporary password. Choose your own to continue.</p>}
+        {recovery && <p className="muted" style={{ marginTop: 6 }}>Choose a new password for <strong>{user?.email}</strong>. You will be signed in straight after.</p>}</div>
       <form className="stack" onSubmit={submit}>
-        <label className="field">New password <span className="hint">At least 8 characters</span><PasswordInput autoComplete="new-password" value={p1} onChange={(e) => setP1(e.target.value)} required /></label>
+        <label className="field">New password <span className="hint">At least 8 characters, with a letter and a number</span><PasswordInput autoComplete="new-password" value={p1} onChange={(e) => setP1(e.target.value)} required /></label>
         <label className="field">Type it again<PasswordInput autoComplete="new-password" value={p2} onChange={(e) => setP2(e.target.value)} required /></label>
         <button className="btn primary lg block" disabled={busy}>Save password</button>
       </form>
-      {forced && <button className="btn ghost" onClick={signOut}>Sign out</button>}
+      {(forced || recovery) && <button className="btn ghost" onClick={() => { setRecovery(false); signOut() }}>{recovery ? 'Cancel and go to sign in' : 'Sign out'}</button>}
     </>
   )
-  if (!forced) return <div className="card" style={{ maxWidth: 480 }}><div className="card-body stack-lg">{body}</div></div>
-  return <AuthFrame label="First sign-in">{body}</AuthFrame>
+  if (!forced && !recovery) return <div className="card" style={{ maxWidth: 480 }}><div className="card-body stack-lg">{body}</div></div>
+  // Outside the dashboard (first sign-in, or a reset link from e-mail) it gets the full sign-in frame.
+  return <AuthFrame label={recovery ? 'Reset password' : 'First sign-in'}>{body}</AuthFrame>
 }
 
 export function VerifyEmail() {
