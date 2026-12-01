@@ -15,32 +15,50 @@ const soon = (d) => d && (new Date(d) - Date.now()) / 86400000 < 30
 export default function Fleet({ readOnly }) {
   const { profile } = useAuth()
   const data = useLoad(async () => {
-    const [vehicles, riders, people, staff] = await Promise.all([
+    const [vehicles, riders, people, staff, hubs] = await Promise.all([
       q(supabase.from('vehicles').select('*').order('created_at')),
       q(supabase.from('riders').select('*')),
       q(supabase.from('profiles').select('id,full_name,email,phone,status,last_login').eq('role', 'rider')),
       readOnly ? [] : q(supabase.from('profiles').select('*').eq('role', 'operations').eq('ops_lead', false)),
+      q(supabase.from('hubs').select('id,name,active,zones').order('name')),
     ])
-    return { vehicles, staff, riders: riders.map((r) => ({ ...r, ...people.find((p) => p.id === r.profile_id), id: r.profile_id })) }
+    return { vehicles, staff, hubs, riders: riders.map((r) => ({ ...r, ...people.find((p) => p.id === r.profile_id), id: r.profile_id })) }
   })
   const a = useStaffActions(() => data.reload())
-  const [v, setV] = useState({ type: 'bike', plate: '', capacity: 3 })
-  const [r, setR] = useState({ full_name: '', phone: '', email: '', zone: '', licence_expiry: '', vehicle_id: '' })
+  const [v, setV] = useState({ type: 'bike', plate: '', capacity: 3, hub_id: '' })
+  const [r, setR] = useState({ full_name: '', phone: '', email: '', zone: '', licence_expiry: '', vehicle_id: '', hub_id: '' })
   const [d, setD] = useState({ full_name: '', email: '' })
 
   if (data.loading || data.error) return <><PageHead title="Riders & vehicles" /><Loading error={data.error} /></>
-  const { vehicles, riders, staff } = data.data
+  const { vehicles, riders, staff, hubs } = data.data
+  const openHubs = hubs.filter((h) => h.active)
+  const hubName = (id) => hubs.find((h) => h.id === id)?.name
+  const hubSelect = (value, onChange, label) => (
+    <select value={value || ''} onChange={(e) => onChange(e.target.value || null)} aria-label={label}>
+      <option value="">No hub</option>
+      {value && !openHubs.some((h) => h.id === value) && <option value={value}>{hubName(value)} (closed)</option>}
+      {openHubs.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+    </select>
+  )
   const freeVehicles = vehicles.filter((x) => x.status === 'available')
   const plateOf = (id) => vehicles.find((x) => x.id === id)
 
   const addVehicle = async (e) => {
     e.preventDefault()
-    if (await a.run(() => rpc('create_vehicle', { p_type: v.type, p_plate: v.plate, p_capacity: Number(v.capacity) }), 'Vehicle added') !== undefined) { setV({ ...v, plate: '' }); data.reload() }
+    const id = await a.run(() => rpc('create_vehicle', { p_type: v.type, p_plate: v.plate, p_capacity: Number(v.capacity) }), 'Vehicle added')
+    if (id !== undefined) {
+      if (v.hub_id) await a.run(() => rpc('set_vehicle_hub', { p_vehicle: id, p_hub: v.hub_id }))
+      setV({ ...v, plate: '' }); data.reload()
+    }
   }
   const addRider = async (e) => {
     e.preventDefault()
     const res = await a.run(() => adminUsers({ action: 'create_rider', ...r, vehicle_id: r.vehicle_id || null }), 'Rider created')
-    if (res) { a.setShown({ who: r.full_name, login: res.login, password: res.temp_password }); setR({ full_name: '', phone: '', email: '', zone: '', licence_expiry: '', vehicle_id: '' }); data.reload() }
+    if (res) {
+      if (r.hub_id) await a.run(() => rpc('set_rider_hub', { p_rider: res.user_id, p_hub: r.hub_id }))
+      a.setShown({ who: r.full_name, login: res.login, password: res.temp_password })
+      setR({ full_name: '', phone: '', email: '', zone: '', licence_expiry: '', vehicle_id: '', hub_id: r.hub_id }); data.reload()
+    }
   }
   const addDispatch = async (e) => {
     e.preventDefault()
@@ -49,16 +67,18 @@ export default function Fleet({ readOnly }) {
   }
   const attach = (rider, vehicleId) => a.run(() => rpc('attach_vehicle', { p_rider: rider, p_vehicle: vehicleId || null }), 'Vehicle updated').then(() => data.reload())
   const setAvail = (rider, availability) => a.run(() => rpc('set_rider', { p_rider: rider, p_zone: null, p_licence_expiry: null, p_availability: availability }), availability === 'paused' ? 'Rider paused' : 'Rider updated').then(() => data.reload())
+  const riderHub = (rider, hub) => a.run(() => rpc('set_rider_hub', { p_rider: rider, p_hub: hub }), 'Rider moved').then(() => data.reload())
+  const vehicleHub = (id, hub) => a.run(() => rpc('set_vehicle_hub', { p_vehicle: id, p_hub: hub }), 'Vehicle moved').then(() => data.reload())
   const setVStatus = (id, status) => a.run(() => rpc('set_vehicle_status', { p_vehicle: id, p_status: status }), 'Vehicle updated').then(() => data.reload())
 
   return (
     <>
-      <PageHead title="Riders & vehicles" sub={readOnly ? 'Read-only. Operations manages riders and vehicles.' : 'Every rider is attached to one vehicle. Paused riders and riders with expired papers get no offers.'} />
+      <PageHead title="Riders & vehicles" sub={readOnly ? 'Read-only. Operations manages riders and vehicles.' : 'Every rider is attached to one vehicle and based at a hub. Paused riders and riders with expired papers get no offers.'} />
       <div className="stack-lg">
         <Card title={`Riders · ${riders.length}`} pad={false}>
           {riders.length === 0 ? <Empty>No riders yet.</Empty> : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Rider</th><th>Vehicle</th><th>Zone</th><th>Licence</th><th>Status</th>{!readOnly && <th />}</tr></thead>
+              <thead><tr><th>Rider</th><th>Vehicle</th><th>Hub</th><th>Zone</th><th>Licence</th><th>Status</th>{!readOnly && <th />}</tr></thead>
               <tbody>{riders.map((x) => {
                 const veh = plateOf(x.vehicle_id)
                 return (
@@ -70,6 +90,7 @@ export default function Fleet({ readOnly }) {
                         {veh && <option value={veh.id}>{VT[veh.type]} · {veh.plate}</option>}
                         {freeVehicles.map((fv) => <option key={fv.id} value={fv.id}>{VT[fv.type]} · {fv.plate}</option>)}
                       </select>)}</td>
+                    <td>{readOnly ? (hubName(x.hub_id) || '—') : hubSelect(x.hub_id, (h) => riderHub(x.id, h), `Hub for ${x.full_name}`)}</td>
                     <td>{x.zone || '—'}</td>
                     <td className={soon(x.licence_expiry) ? 'warn-text' : ''}>{x.licence_expiry ? date(x.licence_expiry) : '—'}{soon(x.licence_expiry) && <div className="small">Expires soon</div>}</td>
                     <td><Badge tone={AVAIL[x.availability][1]}>{AVAIL[x.availability][0]}</Badge></td>
@@ -90,10 +111,11 @@ export default function Fleet({ readOnly }) {
         <Card title={`Vehicles · ${vehicles.length}`} pad={false}>
           {vehicles.length === 0 ? <Empty>No vehicles yet.</Empty> : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Type</th><th>Plate</th><th>Carries</th><th>Rider</th><th>Status</th>{!readOnly && <th />}</tr></thead>
+              <thead><tr><th>Type</th><th>Plate</th><th>Carries</th><th>Hub</th><th>Rider</th><th>Status</th>{!readOnly && <th />}</tr></thead>
               <tbody>{vehicles.map((x) => (
                 <tr key={x.id}>
                   <td>{VT[x.type]}</td><td className="mono">{x.plate}</td><td>{x.capacity_bags} bag{x.capacity_bags === 1 ? '' : 's'}</td>
+                  <td>{readOnly ? (hubName(x.hub_id) || '—') : hubSelect(x.hub_id, (h) => vehicleHub(x.id, h), `Hub for ${x.plate}`)}</td>
                   <td>{riders.find((rr) => rr.vehicle_id === x.id)?.full_name || '—'}</td>
                   <td><Badge tone={VSTATUS[x.status][1]}>{VSTATUS[x.status][0]}</Badge></td>
                   {!readOnly && <td><div className="row nowrap">
@@ -117,6 +139,10 @@ export default function Fleet({ readOnly }) {
                   <label className="field">Zone<input value={r.zone} onChange={(e) => setR({ ...r, zone: e.target.value })} placeholder="Lekki" /></label>
                   <label className="field">Licence expires<input type="date" value={r.licence_expiry} onChange={(e) => setR({ ...r, licence_expiry: e.target.value })} /></label>
                 </div>
+                <label className="field">Hub <span className="hint">Where they start the day</span><select value={r.hub_id} onChange={(e) => setR({ ...r, hub_id: e.target.value })}>
+                  <option value="">No hub yet</option>
+                  {openHubs.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+                </select></label>
                 <label className="field">Vehicle<select value={r.vehicle_id} onChange={(e) => setR({ ...r, vehicle_id: e.target.value })}>
                   <option value="">Attach later</option>
                   {freeVehicles.map((fv) => <option key={fv.id} value={fv.id}>{VT[fv.type]} · {fv.plate}</option>)}
@@ -129,6 +155,10 @@ export default function Fleet({ readOnly }) {
                 <label className="field">Type<select value={v.type} onChange={(e) => setV({ ...v, type: e.target.value, capacity: { bike: 3, car: 8, van: 40, truck: 200 }[e.target.value] })}>
                   {Object.entries(VT).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
                 <label className="field">Plate number<input value={v.plate} onChange={(e) => setV({ ...v, plate: e.target.value })} placeholder="LAG 123 XY" required /></label>
+                <label className="field">Hub<select value={v.hub_id} onChange={(e) => setV({ ...v, hub_id: e.target.value })}>
+                  <option value="">No hub yet</option>
+                  {openHubs.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+                </select></label>
                 <label className="field">Carries up to (bags)<input type="number" min="1" value={v.capacity} onChange={(e) => setV({ ...v, capacity: e.target.value })} required /></label>
                 <button className="btn primary" disabled={a.busy}>Add vehicle</button>
               </form>
