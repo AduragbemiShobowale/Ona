@@ -1,3 +1,4 @@
+import './lib/linkError'   // read a failed e-mail link before the app redirects
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
